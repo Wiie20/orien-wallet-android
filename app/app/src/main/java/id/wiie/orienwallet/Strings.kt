@@ -587,7 +587,8 @@ object Strings {
         "pin_set_done" to "PIN set",
         "pin_changed" to "PIN changed",
         "pin_removed" to "PIN removed",
-        "pin_wait" to "Too many wrong PINs. Try again in {0} seconds."
+        "pin_wait" to "Too many wrong PINs. Try again in {0} seconds.",
+        "wallets_sol_none" to "No Solana account yet"
     )
 
     // ------------------------------------------------------------ Bahasa Indonesia
@@ -1057,7 +1058,8 @@ object Strings {
         "pin_set_done" to "PIN terpasang",
         "pin_changed" to "PIN diganti",
         "pin_removed" to "PIN dihapus",
-        "pin_wait" to "Terlalu banyak PIN salah. Coba lagi dalam {0} detik."
+        "pin_wait" to "Terlalu banyak PIN salah. Coba lagi dalam {0} detik.",
+        "wallets_sol_none" to "Belum ada akun Solana"
     )
 
     // ------------------------------------------------------------ Bahasa Melayu
@@ -1527,7 +1529,8 @@ object Strings {
         "pin_set_done" to "PIN ditetapkan",
         "pin_changed" to "PIN ditukar",
         "pin_removed" to "PIN dibuang",
-        "pin_wait" to "Terlalu banyak PIN salah. Cuba lagi dalam {0} saat."
+        "pin_wait" to "Terlalu banyak PIN salah. Cuba lagi dalam {0} saat.",
+        "wallets_sol_none" to "Belum ada akaun Solana"
     )
 
     // ------------------------------------------------------------ 简体中文
@@ -1997,7 +2000,8 @@ object Strings {
         "pin_set_done" to "PIN 已设置",
         "pin_changed" to "PIN 已更改",
         "pin_removed" to "PIN 已移除",
-        "pin_wait" to "错误次数过多。请在 {0} 秒后重试。"
+        "pin_wait" to "错误次数过多。请在 {0} 秒后重试。",
+        "wallets_sol_none" to "还没有 Solana 账户"
     )
 
     // ------------------------------------------------------------ Español
@@ -2467,7 +2471,8 @@ object Strings {
         "pin_set_done" to "PIN establecido",
         "pin_changed" to "PIN cambiado",
         "pin_removed" to "PIN eliminado",
-        "pin_wait" to "Demasiados PIN incorrectos. Inténtalo de nuevo en {0} segundos."
+        "pin_wait" to "Demasiados PIN incorrectos. Inténtalo de nuevo en {0} segundos.",
+        "wallets_sol_none" to "Aún no hay una cuenta de Solana"
     )
 
     // ------------------------------------------------------------ Português
@@ -2937,7 +2942,8 @@ object Strings {
         "pin_set_done" to "PIN definido",
         "pin_changed" to "PIN alterado",
         "pin_removed" to "PIN removido",
-        "pin_wait" to "Demasiados PIN errados. Tente de novo em {0} segundos."
+        "pin_wait" to "Demasiados PIN errados. Tente de novo em {0} segundos.",
+        "wallets_sol_none" to "Ainda não há conta Solana"
     )
 
     // ------------------------------------------------------------ हिन्दी
@@ -3407,7 +3413,8 @@ object Strings {
         "pin_set_done" to "PIN सेट हो गया",
         "pin_changed" to "PIN बदल गया",
         "pin_removed" to "PIN हट गया",
-        "pin_wait" to "बहुत सारे गलत PIN। {0} सेकंड बाद फिर कोशिश करें।"
+        "pin_wait" to "बहुत सारे गलत PIN। {0} सेकंड बाद फिर कोशिश करें।",
+        "wallets_sol_none" to "अभी तक कोई Solana खाता नहीं है"
     )
 
     // ------------------------------------------------------------ Tiếng Việt
@@ -3877,7 +3884,8 @@ object Strings {
         "pin_set_done" to "Đã đặt PIN",
         "pin_changed" to "Đã đổi PIN",
         "pin_removed" to "Đã xóa PIN",
-        "pin_wait" to "Quá nhiều PIN sai. Thử lại sau {0} giây."
+        "pin_wait" to "Quá nhiều PIN sai. Thử lại sau {0} giây.",
+        "wallets_sol_none" to "Chưa có tài khoản Solana"
     )
 
     // ------------------------------------------------------------ ไทย
@@ -4347,7 +4355,8 @@ object Strings {
         "pin_set_done" to "ตั้ง PIN แล้ว",
         "pin_changed" to "เปลี่ยน PIN แล้ว",
         "pin_removed" to "ลบ PIN แล้ว",
-        "pin_wait" to "ใส่ PIN ผิดมากเกินไป ลองอีกครั้งใน {0} วินาที"
+        "pin_wait" to "ใส่ PIN ผิดมากเกินไป ลองอีกครั้งใน {0} วินาที",
+        "wallets_sol_none" to "ยังไม่มีบัญชี Solana"
     )
 
     // ------------------------------------------------------------ Русский
@@ -4817,7 +4826,8 @@ object Strings {
         "pin_set_done" to "PIN установлен",
         "pin_changed" to "PIN изменён",
         "pin_removed" to "PIN удалён",
-        "pin_wait" to "Слишком много неверных PIN. Повторите через {0} с."
+        "pin_wait" to "Слишком много неверных PIN. Повторите через {0} с.",
+        "wallets_sol_none" to "Аккаунта Solana пока нет"
     )
 
     // ------------------------------------------------------------ 日本語
@@ -5287,7 +5297,8 @@ object Strings {
         "pin_set_done" to "PINを設定しました",
         "pin_changed" to "PINを変更しました",
         "pin_removed" to "PINを削除しました",
-        "pin_wait" to "PINの間違いが多すぎます。{0}秒後に再試行してください。"
+        "pin_wait" to "PINの間違いが多すぎます。{0}秒後に再試行してください。",
+        "wallets_sol_none" to "Solanaアカウントはまだありません"
     )
 
     // ------------------------------------------------------------ 한국어
@@ -5757,7 +5768,8 @@ object Strings {
         "pin_set_done" to "PIN 설정됨",
         "pin_changed" to "PIN 변경됨",
         "pin_removed" to "PIN 제거됨",
-        "pin_wait" to "PIN을 너무 많이 틀렸습니다. {0}초 후에 다시 시도하세요."
+        "pin_wait" to "PIN을 너무 많이 틀렸습니다. {0}초 후에 다시 시도하세요.",
+        "wallets_sol_none" to "아직 Solana 계정이 없습니다"
     )
 
     // ------------------------------------------------------------ Türkçe
@@ -6227,7 +6239,8 @@ object Strings {
         "pin_set_done" to "PIN belirlendi",
         "pin_changed" to "PIN değiştirildi",
         "pin_removed" to "PIN kaldırıldı",
-        "pin_wait" to "Çok fazla yanlış PIN. {0} saniye sonra tekrar deneyin."
+        "pin_wait" to "Çok fazla yanlış PIN. {0} saniye sonra tekrar deneyin.",
+        "wallets_sol_none" to "Henüz Solana hesabı yok"
     )
 
     // ------------------------------------------------------------ العربية
@@ -6697,7 +6710,8 @@ object Strings {
         "pin_set_done" to "تم تعيين PIN",
         "pin_changed" to "تم تغيير PIN",
         "pin_removed" to "تمت إزالة PIN",
-        "pin_wait" to "محاولات PIN خاطئة كثيرة جدًا. حاول مرة أخرى بعد {0} ثانية."
+        "pin_wait" to "محاولات PIN خاطئة كثيرة جدًا. حاول مرة أخرى بعد {0} ثانية.",
+        "wallets_sol_none" to "لا يوجد حساب Solana بعد"
     )
 
     // ------------------------------------------------------------ Français
@@ -7167,7 +7181,8 @@ object Strings {
         "pin_set_done" to "PIN défini",
         "pin_changed" to "PIN modifié",
         "pin_removed" to "PIN supprimé",
-        "pin_wait" to "Trop de PIN incorrects. Réessayez dans {0} secondes."
+        "pin_wait" to "Trop de PIN incorrects. Réessayez dans {0} secondes.",
+        "wallets_sol_none" to "Pas encore de compte Solana"
     )
 
     // ------------------------------------------------------------ Deutsch
@@ -7637,7 +7652,8 @@ object Strings {
         "pin_set_done" to "PIN festgelegt",
         "pin_changed" to "PIN geändert",
         "pin_removed" to "PIN entfernt",
-        "pin_wait" to "Zu viele falsche PINs. In {0} Sekunden erneut versuchen."
+        "pin_wait" to "Zu viele falsche PINs. In {0} Sekunden erneut versuchen.",
+        "wallets_sol_none" to "Noch kein Solana-Konto"
     )
 
     private val TABLES: Map<Lang, Map<String, String>> = mapOf(

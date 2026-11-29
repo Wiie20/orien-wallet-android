@@ -28,11 +28,11 @@ The wallet is a native Kotlin app whose cryptography and networking come from th
 
 ## Download
 
-Grab the APK from **[Releases](../../releases)**. Current release: **v0.6.0**.
+Grab the APK from **[Releases](../../releases)**. Current release: **v0.6.1**.
 
 Verify what you downloaded:
 
-- SHA-256 of `orien-wallet-release-v060.apk`: `a983b0d0f25cdd17d8bc933cdfaa5f1040553859b248c8dce5e60ddace445e83`
+- SHA-256 of `orien-wallet-release-v061.apk`: `e57d175f5027c96b36885f9d1fd8aabbb6deaa35147836265404a2a0e8acf500`
 - Signing certificate SHA-256 (must match on every release, so updates install in place):
   `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
 

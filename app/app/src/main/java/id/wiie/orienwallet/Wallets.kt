@@ -35,6 +35,15 @@ import java.math.BigInteger
  * is active, and how the total over all wallets is summed
  * (known balances only — an unknown balance is reported, not
  * silently counted as zero).
+ *
+ * §31 (v0.6.1) extends the row model with the wallet's linked
+ * Solana account (§30): whether one is linked, its address,
+ * and its last-known SOL/USDC balances — the same honesty
+ * rules as the ORN side. A wallet whose Solana state this
+ * phone has never learned carries NO info object at all
+ * (unknown — the row paints no Solana block until the
+ * screen's background sweep learns it), which is a different
+ * fact from a wallet KNOWN to have no Solana account.
  */
 data class WalletEntry(val id: String, val label: String, val address: String)
 
@@ -51,7 +60,28 @@ data class WalletRow(
     val entry: WalletEntry,
     val active: Boolean,
     val balanceUnits: BigInteger?,
-    val shortAddress: String
+    val shortAddress: String,
+    val solana: WalletSolanaInfo? = null,
+    val shortSolanaAddress: String? = null
+)
+
+/**
+ * One wallet's linked Solana account as its Wallets-screen
+ * row shows it (§31, v0.6.1): whether an account is linked at
+ * all, its address when linked, and its last-known balances
+ * (lamports / micro-USDC; null = never loaded, so the row
+ * shows the address without inventing a figure). The object
+ * itself is ABSENT from a row (WalletRow.solana == null) when
+ * this phone has never learned the wallet's Solana state —
+ * unknown, not "no account". MainActivity builds these from
+ * the per-wallet Solana caches; the bridge status sweep keeps
+ * the link state and address current.
+ */
+data class WalletSolanaInfo(
+    val linked: Boolean,
+    val address: String?,
+    val lamports: BigInteger?,
+    val usdcMicro: BigInteger?
 )
 
 object Wallets {
@@ -122,17 +152,23 @@ object Wallets {
      * active when it is [activeId] (an unknown id marks
      * nothing), carrying the balance known for ITS address
      * from [balances] (a missing key is an unknown balance,
-     * never a zero). */
+     * never a zero) and the Solana info known for its address
+     * from [solana] (a missing key is an unknown Solana state,
+     * never "no account"; §31). */
     fun rows(
         entries: List<WalletEntry>,
         activeId: String?,
-        balances: Map<String, BigInteger?>
+        balances: Map<String, BigInteger?>,
+        solana: Map<String, WalletSolanaInfo?> = emptyMap()
     ): List<WalletRow> = entries.map { entry ->
+        val sol = solana[entry.address]
         WalletRow(
             entry = entry,
             active = entry.id == activeId,
             balanceUnits = balances[entry.address],
-            shortAddress = truncatedAddress(entry.address)
+            shortAddress = truncatedAddress(entry.address),
+            solana = sol,
+            shortSolanaAddress = sol?.address?.let { truncatedAddress(it) }
         )
     }
 

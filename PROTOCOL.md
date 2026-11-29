@@ -2902,3 +2902,109 @@ duplicates, placeholder parity, no 64-hex-looking values).
   no output produced); the daemon was killed and the rebuild
   ran clean. No device testing — the owner's phone is the real
   test, as with every release. Not uploaded, not published.
+
+## §31 — v0.6.1 (versionCode 19): the Solana account joins the Wallets rows, the Wallets Back button goes (owner's orders 30 Nov 05:56 WIB)
+
+Two changes, both on the Wallets screen, ordered from the
+owner's screenshot of the v0.6.0 screen (its §30 reorder had
+landed correctly): "Tambahin juga wallet solananya disini"
+(add the Solana wallet here too) and "Back hapus" (delete
+Back). Everything else is exactly v0.6.0.
+
+### The Solana block in every wallet row
+
+Each wallet row now carries, under its ORN lines, a Solana
+block for THAT wallet: the linked Solana address (truncated
+with the row's own rule, first 6 … last 6) and its SOL
+balance — with the USDC figure appended ("0.25 SOL ·
+12.5 USDC") when the USDC balance is above zero. The block is
+visually subordinate to the ORN lines (12.5sp monospace
+address, 13sp balance, muted colours) and is a tap target of
+its own: tapping it opens that wallet's Solana screen,
+switching the active wallet first when the row is not active
+— switchWallet gained a destination lambda for this (Home
+stays the default everywhere else); on the active row it
+opens the Solana screen directly. A wallet with no linked
+Solana account shows one muted line instead —
+`wallets_sol_none`, "No Solana account yet" — and its block
+still taps through to the Solana screen, which is where an
+account gets linked.
+
+The honesty rules are the ORN rows' rules (§26), applied per
+wallet:
+
+- The row model (Wallets.kt) gains WalletSolanaInfo (linked,
+  address, lamports, usdcMicro), carried on WalletRow beside
+  the ORN balance and keyed by the wallet's OWN Orien address,
+  exactly like the balances map. A wallet ABSENT from the map
+  has solana == null: unknown state — the block paints
+  NOTHING (container GONE), a different fact from
+  known-unlinked, and never renders the no-account line on a
+  guess.
+- MainActivity reads each wallet's state from its own
+  Solana cache ("solbal@<its Orien address>" — the very key
+  wkey() writes while that wallet is active, §30). A linked
+  cache without a loaded balance pair shows the address
+  alone, no invented figure.
+- Stale-while-revalidate: refreshWallets gains a Solana leg.
+  Every wallet's link state + address is re-read from its own
+  directory via nativeSolanaStatus (a local bridge read, no
+  network) and merged into its cache — a cached balance pair
+  survives only while the address it was read for does — and
+  the rows repaint in place (paintWalletSolana, the
+  paintWalletMoney pattern). The ACTIVE wallet's Solana
+  balances then revalidate over RPC, exactly as its ORN
+  balance does; other rows keep their last-known figures
+  until they are next active (§26's standing limitation, now
+  true of both assets). A failed read leaves the cached state
+  standing.
+
+### The Back button is gone
+
+showWallets no longer builds its Back button — this screen
+only; every other screen keeps its own (the wallet-edit
+screen still returns here by its Back, the Solana screen to
+Home by its filled Back, and so on). The system back key
+leaves the Wallets screen exactly as before (NavGraph's
+routing is untouched and still pinned by the harness), and
+the rows now end the screen with their own bottom margin —
+no orphan gap where the button sat.
+
+### Strings
+
+One new key, `wallets_sol_none`, in all 16 languages: each
+table now carries 466 keys, proven by the Language suite
+(identical key sets, no blanks or duplicates, placeholder
+parity, no 64-hex-looking values) with the EN and ID wordings
+pinned. The Wallets suite pins the row model: linked with
+balances, linked without balances (unknown, not zero),
+known-unlinked, and absent-from-map (unknown) states, plus
+Solana address truncation.
+
+### Verification
+
+- JVM harness: ALL CHECKS PASSED — FeeMath, USD, NavGraph
+  (46 screens), PullTracker, Recents, Wallets (registry +
+  row model + the §31 Solana states), Currencies, SwapMath,
+  QrPixels, Price ladder, Theme (10 palettes), Language
+  (16 tables of 466 keys), Chooser, RefreshGate, Solana,
+  PIN.
+- Release build: BUILD SUCCESSFUL;
+  `orien-wallet-release-v061.apk`, 6,405,247 bytes (the same
+  rounded size as v0.6.0 by zip alignment; the bytes differ),
+  SHA-256
+  e57d175f5027c96b36885f9d1fd8aabbb6deaa35147836265404a2a0e8acf500.
+- Secret scan (`secret-scan-v061.py`, the §21.4 method with
+  the §30 Solana vectors: 927 patterns over the raw APK and
+  each of its 33 zip entries): **0 hits**.
+- Certificate: apksigner signer SHA-256
+  `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
+  — the standing release certificate, unchanged, so v0.6.1
+  updates v0.6.0 in place.
+- Permissions (aapt badging): INTERNET + CAMERA only —
+  unchanged. versionCode 19 / versionName "0.6.1"
+  (aapt-verified).
+- Build note: the first build attempt was interrupted by a
+  service restart mid-run (no output produced); the rerun ran
+  clean. No device testing — the owner's phone is the real
+  test, as with every release. Not uploaded, not published.

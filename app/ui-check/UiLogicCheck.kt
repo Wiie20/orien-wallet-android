@@ -22,6 +22,7 @@ import id.wiie.orienwallet.SwapMath
 import id.wiie.orienwallet.Themes
 import id.wiie.orienwallet.WalletEntry
 import id.wiie.orienwallet.WalletRow
+import id.wiie.orienwallet.WalletSolanaInfo
 import id.wiie.orienwallet.Wallets
 import id.wiie.orienwallet.pullPhase
 import java.math.BigInteger
@@ -394,7 +395,7 @@ private fun walletsChecks() {
 
     // The row model (§26): truncation, active marking, totals.
     check(Wallets.truncatedAddress("aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222") ==
-        "6fb0c1…77b42b", "a 64-hex address truncates to first 6 … last 6")
+        "aaaa11…bb2222", "a 64-hex address truncates to first 6 … last 6")
     check(Wallets.truncatedAddress("short") == "short", "a short address is shown whole")
     check(Wallets.truncatedAddress("1234567890123") == "1234567890123", "13 chars are shown whole")
     check(Wallets.truncatedAddress("12345678901234") == "123456…901234", "14 chars truncate")
@@ -424,6 +425,41 @@ private fun walletsChecks() {
         "no known balances total zero")
     check(Wallets.unknownBalances(Wallets.rows(two, "w1", emptyMap())) == 2,
         "every row unknown counts every row")
+
+    // The Solana block of the row model (§31): known states
+    // ride along keyed by the wallet's OWN Orien address; a
+    // wallet missing from the map is UNKNOWN (no info object),
+    // never "no account"; a linked wallet's row truncates the
+    // Solana address with the same rule as the Orien one.
+    val solAddress = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
+    val solana = mapOf<String, WalletSolanaInfo?>(
+        "addr-w1" to WalletSolanaInfo(
+            linked = true, address = solAddress,
+            lamports = BigInteger("250000000"), usdcMicro = BigInteger("12500000")
+        ),
+        "addr-w2" to WalletSolanaInfo(
+            linked = false, address = null, lamports = null, usdcMicro = null
+        ),
+        "addr-w3" to WalletSolanaInfo(
+            linked = true, address = solAddress, lamports = null, usdcMicro = null
+        )
+    )
+    val solRows = Wallets.rows(three, "w2", balances, solana)
+    check(solRows[0].solana?.linked == true, "a linked wallet's row says linked")
+    check(solRows[0].solana?.lamports == BigInteger("250000000"),
+        "a linked row carries its own lamports")
+    check(solRows[0].solana?.usdcMicro == BigInteger("12500000"),
+        "a linked row carries its own USDC")
+    check(solRows[0].shortSolanaAddress == Wallets.truncatedAddress(solAddress),
+        "the Solana address truncates like the Orien one")
+    check(solRows[1].solana?.linked == false, "a known-unlinked wallet's row says so")
+    check(solRows[1].shortSolanaAddress == null, "an unlinked wallet has no Solana address")
+    check(solRows[2].solana?.linked == true && solRows[2].solana?.lamports == null,
+        "a linked wallet with never-loaded balances keeps them unknown, not zero")
+    check(rows[0].solana == null && rows[0].shortSolanaAddress == null,
+        "rows built without the Solana map stay unknown")
+    check(Wallets.rows(three, "w2", balances, emptyMap()).all { it.solana == null },
+        "an empty Solana map leaves every row unknown")
 
     println("Wallets checks PASSED (ids + add/dedupe + rename + removal/active rules + row model)")
 }
@@ -864,6 +900,21 @@ private fun languageChecks() {
     check(Strings.t(Themes.BIRU.nameKey) == "Ocean Blue", "theme name through t() in English")
     Strings.current = Lang.ID
     check(Strings.t(Themes.BIRU.nameKey) == "Biru Samudra", "theme name through t() in Indonesian")
+    Strings.current = Lang.EN
+
+    // The Wallets row's no-Solana line (§31): resolved in
+    // every language (the completeness loop forces presence;
+    // these pin the owner's two working languages' wording).
+    check(Strings.lookup(Lang.EN, "wallets_sol_none") == "No Solana account yet",
+        "EN wallets_sol_none")
+    check(Strings.lookup(Lang.ID, "wallets_sol_none") == "Belum ada akun Solana",
+        "ID wallets_sol_none")
+    for (lang in Strings.ALL) {
+        check(
+            Strings.lookup(lang, "wallets_sol_none") != "wallets_sol_none",
+            "${lang.id} must resolve wallets_sol_none"
+        )
+    }
     Strings.current = Lang.EN
 
     println("Language checks PASSED (16 complete tables of ${Strings.KEYS.size} keys, fallback + templates, key '${Strings.PREF_KEY}')")

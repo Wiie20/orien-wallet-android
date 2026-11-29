@@ -627,6 +627,15 @@ class MainActivity : Activity() {
     private var walletsTotalFiat: TextView? = null
     private var walletRowLines: MutableMap<String, TextView> = mutableMapOf()
 
+    // The rows' Solana blocks (§31): each row's Solana
+    // container and its two lines (address, balance/status),
+    // keyed by wallet id like walletRowLines — repainted in
+    // place by paintWalletSolana when the status sweep or a
+    // balance lands. Reset with every showWallets.
+    private var walletRowSolBoxes: MutableMap<String, LinearLayout> = mutableMapOf()
+    private var walletRowSolAddrLines: MutableMap<String, TextView> = mutableMapOf()
+    private var walletRowSolBalLines: MutableMap<String, TextView> = mutableMapOf()
+
     // Browser tab state (§21): one WebView for the app's lifetime,
     // so its page and history survive screen rebuilds.
     private var browserView: WebView? = null
@@ -917,29 +926,33 @@ class MainActivity : Activity() {
 
     /** Make another wallet the active one: the bridge loads it
      * from its directory (replacing the loaded wallet), and only
-     * then does Home open — so no fetch can ever read the previous
-     * wallet under the new wallet's name. Home still paints
-     * instantly, from this wallet's own address-keyed cache. The
-     * load is a local file read (no lock, no Argon2), so the beat
-     * is short. In-flight swaps resume in the background. */
-    private fun switchWallet(id: String) {
+     * then does the destination open — so no fetch can ever read
+     * the previous wallet under the new wallet's name. The
+     * destination still paints instantly, from this wallet's own
+     * address-keyed cache. The load is a local file read (no
+     * lock, no Argon2), so the beat is short. In-flight swaps
+     * resume in the background. [after] is the destination —
+     * Home by default; the Wallets rows' Solana block passes
+     * the Solana screen (§31). */
+    private fun switchWallet(id: String, after: () -> Unit = { showHome() }) {
         val entry = walletEntries.firstOrNull { it.id == id } ?: return
         activeWalletId = id
         saveRegistry()
         walletAddress = entry.address
         resetWalletScopedState()
         val dirPath = dir()
-        // §23 smoothness: Home paints AT ONCE from the new
-        // wallet's own per-address cache (renderCachedHome reads
-        // prefs only) instead of waiting for the bridge load.
-        // The load still runs in the background; until it lands,
-        // a fetch can only read the PREVIOUS wallet from the
-        // bridge — and every balance reply carries its address,
-        // so the refresh paths drop any reply that is not this
-        // wallet's (see attemptHomeRefresh) and the quiet-retry
-        // ladder covers the wait. Wrong-wallet data can never be
-        // painted or cached under the new wallet.
-        showHome()
+        // §23 smoothness: the destination paints AT ONCE from
+        // the new wallet's own per-address cache (the cached
+        // renders read prefs only) instead of waiting for the
+        // bridge load. The load still runs in the background;
+        // until it lands, a fetch can only read the PREVIOUS
+        // wallet from the bridge — and every balance reply
+        // carries its address, so the refresh paths drop any
+        // reply that is not this wallet's (see
+        // attemptHomeRefresh) and the quiet-retry ladder covers
+        // the wait. Wrong-wallet data can never be painted or
+        // cached under the new wallet.
+        after()
         background({ parse(OrienBridge.nativeLoadWallet(dirPath)) }) {
             swapIo.execute {
                 try { OrienBridge.nativeSwapStep(dirPath) } catch (_: Throwable) {}
@@ -1769,6 +1782,9 @@ class MainActivity : Activity() {
             lastOrnUsd = prefs().getString("ornUsd", null)?.toDoubleOrNull()
         }
         walletRowLines = mutableMapOf()
+        walletRowSolBoxes = mutableMapOf()
+        walletRowSolAddrLines = mutableMapOf()
+        walletRowSolBalLines = mutableMapOf()
         show(Screen.WALLETS, secure = false) { col ->
             title(col, tr("wallets"))
             // The total (Bitget's "Total aset"): every wallet's
@@ -1802,8 +1818,11 @@ class MainActivity : Activity() {
             body(col, tr("wallets_hint"), MUTED, 13.5f)
             // §30 (v0.6.0, owner's reorder): the create/restore
             // buttons sit directly under the header, the wallet
-            // rows BELOW them — the rows, their menus and the
-            // Back button are exactly as before.
+            // rows BELOW them — the rows and their menus are
+            // exactly as before. §31 (v0.6.1): the screen's Back
+            // button is GONE at the owner's order ("Back
+            // hapus") — the system back key leaves this screen,
+            // as it always could; the rows now end the screen.
             button(col, tr("create_wallet"), filled = true) { btn ->
                 addingWallet = true
                 beginCreateWallet(btn)
@@ -1815,7 +1834,6 @@ class MainActivity : Activity() {
             for (row in walletRowsModel()) {
                 walletRow(col, row)
             }
-            button(col, tr("back")) { showHome() }
             paintWalletMoney()
             refreshWallets()
         }
@@ -1824,13 +1842,46 @@ class MainActivity : Activity() {
     /** The Wallets screen's rows as pure data (Wallets.rows,
      * §26): registry order, the active wallet marked, and each
      * wallet's last-known balance read from its OWN per-address
-     * cache — the same figures Home paints for it. */
+     * cache — the same figures Home paints for it. §31 adds
+     * each wallet's Solana info from ITS Solana cache, under
+     * the same key the active wallet's cache uses. */
     private fun walletRowsModel(): List<WalletRow> {
         val balances = HashMap<String, BigInteger?>()
+        val solana = HashMap<String, WalletSolanaInfo?>()
         for (entry in walletEntries) {
             balances[entry.address] = cachedBalanceUnits(entry.address)
+            solana[entry.address] = cachedSolanaInfo(entry.address)
         }
-        return Wallets.rows(walletEntries, activeWalletId, balances)
+        return Wallets.rows(walletEntries, activeWalletId, balances, solana)
+    }
+
+    /** One wallet's last-known Solana state from its OWN
+     * per-address cache ("solbal@<its Orien address>" — the key
+     * wkey() writes while that wallet is active, and the key
+     * the Wallets screen's status sweep maintains for every
+     * wallet). Null when this phone has never learned the
+     * state: unknown, NOT "no account". A cached balance pair
+     * rides only with the address it was read for. */
+    private fun cachedSolanaInfo(orienAddress: String): WalletSolanaInfo? {
+        val raw = prefs().getString("solbal@$orienAddress", null) ?: return null
+        val cached = try { JSONObject(raw) } catch (_: Exception) { return null }
+        if (!cached.optBoolean("linked")) {
+            // The cache records "not linked" only in the shape
+            // fetchSolanaHome / the sweep write; a cache without
+            // the flag is no evidence at all.
+            return if (cached.has("linked")) {
+                WalletSolanaInfo(false, null, null, null)
+            } else null
+        }
+        val address = cached.optString("address").ifEmpty { return null }
+        val lamports = if (cached.has("lamports")) {
+            try { BigInteger(cached.optString("lamports")) } catch (_: Exception) { null }
+        } else null
+        val usdcMicro = if (lamports != null) {
+            try { BigInteger(cached.optString("usdcMicro", "0")) }
+            catch (_: Exception) { BigInteger.ZERO }
+        } else null
+        return WalletSolanaInfo(true, address, lamports, usdcMicro)
     }
 
     /** One wallet's last-known effective balance from its
@@ -1938,6 +1989,41 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setPadding(0, dp(2), 0, 0)
         })
+        // The Solana block (§31, v0.6.1): this wallet's linked
+        // Solana account under its ORN lines — address and
+        // balance, or the no-account line — visually
+        // subordinate (smaller, muted-er) and a tap target of
+        // its own: it opens THIS wallet's Solana screen,
+        // switching first when the row is not the active one,
+        // exactly like the row tap switches. An unknown state
+        // paints nothing (the box starts GONE) until the
+        // screen's sweep learns it; paintWalletSolanaRow fills
+        // the two lines and toggles their visibility.
+        val solBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(5), 0, 0)
+            contentDescription = tr("sol_title")
+            setOnClickListener {
+                if (row.active) showSolana()
+                else switchWallet(entry.id) { showSolana() }
+            }
+        }
+        val solAddrLine = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(MUTED)
+            typeface = Typeface.MONOSPACE
+        }
+        solBox.addView(solAddrLine)
+        val solBalLine = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, dp(1), 0, 0)
+        }
+        solBox.addView(solBalLine)
+        texts.addView(solBox)
+        walletRowSolBoxes[entry.id] = solBox
+        walletRowSolAddrLines[entry.id] = solAddrLine
+        walletRowSolBalLines[entry.id] = solBalLine
+        paintWalletSolanaRow(entry.id, row)
         box.addView(texts, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ))
@@ -2040,6 +2126,60 @@ class MainActivity : Activity() {
         })
     }
 
+    /** Paint one row's Solana block in place (§31): the three
+     * states the model can be in. Unknown — the whole block
+     * hides; the screen's sweep resolves it within the visit.
+     * Known-unlinked — the no-account line alone. Linked — the
+     * truncated address, and under it the SOL balance (with
+     * the USDC figure appended when it is above zero) when a
+     * balance was ever loaded for this wallet; never a figure
+     * the phone does not have. Changed-only text, like
+     * everywhere since §25. */
+    private fun paintWalletSolanaRow(id: String, row: WalletRow) {
+        val box = walletRowSolBoxes[id] ?: return
+        val addrLine = walletRowSolAddrLines[id] ?: return
+        val balLine = walletRowSolBalLines[id] ?: return
+        val sol = row.solana
+        when {
+            sol == null -> box.visibility = View.GONE
+            !sol.linked -> {
+                box.visibility = View.VISIBLE
+                addrLine.visibility = View.GONE
+                balLine.visibility = View.VISIBLE
+                balLine.setTextColor(MUTED)
+                setTextIfChanged(balLine, tr("wallets_sol_none"))
+            }
+            else -> {
+                box.visibility = View.VISIBLE
+                addrLine.visibility = View.VISIBLE
+                setTextIfChanged(addrLine, row.shortSolanaAddress ?: "")
+                val lamports = sol.lamports
+                if (lamports == null) {
+                    balLine.visibility = View.GONE
+                } else {
+                    balLine.visibility = View.VISIBLE
+                    balLine.setTextColor(SECONDARY)
+                    val micro = sol.usdcMicro ?: BigInteger.ZERO
+                    setTextIfChanged(balLine,
+                        if (micro > BigInteger.ZERO) {
+                            "${Solana.formatSol(lamports)} SOL · ${Solana.formatUsdc(micro)} USDC"
+                        } else {
+                            "${Solana.formatSol(lamports)} SOL"
+                        })
+                }
+            }
+        }
+    }
+
+    /** Repaint every row's Solana block from a fresh model —
+     * the sweep's landing, mirroring paintWalletMoney. */
+    private fun paintWalletSolana() {
+        if (screen != Screen.WALLETS) return
+        for (row in walletRowsModel()) {
+            paintWalletSolanaRow(row.entry.id, row)
+        }
+    }
+
     /** A balance's value in the display currency at the
      * headline price (the §23 ladder), formatted for its
      * currency — null when the ladder has no price, so callers
@@ -2115,6 +2255,72 @@ class MainActivity : Activity() {
                     .putLong("balanceAt@$address", System.currentTimeMillis())
                     .apply()
                 paintWalletMoney()
+            }
+        }
+        // The Solana leg (§31): every wallet's link state and
+        // Solana address re-read from its own directory — a
+        // local bridge read per wallet, no network — and merged
+        // into that wallet's Solana cache (a cached balance pair
+        // survives only while the address it belongs to does).
+        // The ACTIVE wallet's Solana balances then revalidate
+        // over RPC, exactly as its ORN balance does above;
+        // other rows keep their last-known figures until they
+        // are next active, the §26 rule. A failed read leaves
+        // the cached state standing.
+        val entriesSnapshot = walletEntries
+        backgroundBounded({
+            val out = JSONObject()
+            for (entry in entriesSnapshot) {
+                try {
+                    out.put(entry.address, parse(OrienBridge.nativeSolanaStatus(walletDirPath(entry.id))))
+                } catch (_: Throwable) {}
+            }
+            out
+        }) { out ->
+            if (screen != Screen.WALLETS || out == null) return@backgroundBounded
+            var activeSolAddress: String? = null
+            var activeOrienAddress: String? = null
+            for (entry in entriesSnapshot) {
+                val st = out.optJSONObject(entry.address) ?: continue
+                if (!st.optBoolean("ok")) continue
+                val key = "solbal@${entry.address}"
+                if (!st.optBoolean("linked")) {
+                    prefs().edit()
+                        .putString(key, JSONObject().put("linked", false).toString())
+                        .apply()
+                } else {
+                    val solAddress = st.optString("address")
+                    if (solAddress.isEmpty()) continue
+                    val cached = prefs().getString(key, null)?.let {
+                        try { JSONObject(it) } catch (_: Exception) { null }
+                    }
+                    if (cached == null || !cached.optBoolean("linked") ||
+                        cached.optString("address") != solAddress
+                    ) {
+                        prefs().edit()
+                            .putString(key, JSONObject()
+                                .put("linked", true).put("address", solAddress).toString())
+                            .apply()
+                    }
+                    if (entry.id == activeWalletId) {
+                        activeSolAddress = solAddress
+                        activeOrienAddress = entry.address
+                    }
+                }
+            }
+            paintWalletSolana()
+            val solAddress = activeSolAddress ?: return@backgroundBounded
+            val orienAddress = activeOrienAddress ?: return@backgroundBounded
+            background({ fetchSolanaBalancesSync(solAddress) }) { balances ->
+                if (screen != Screen.WALLETS || walletAddress != orienAddress ||
+                    balances == null
+                ) return@background
+                val stored = JSONObject(balances.toString())
+                    .put("linked", true).put("address", solAddress)
+                prefs().edit()
+                    .putString("solbal@$orienAddress", stored.toString())
+                    .apply()
+                paintWalletSolana()
             }
         }
     }
