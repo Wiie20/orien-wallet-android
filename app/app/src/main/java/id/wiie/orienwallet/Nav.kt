@@ -1,0 +1,104 @@
+package id.wiie.orienwallet
+
+/**
+ * The app's screens and where the Android system Back button goes
+ * from each — pure Kotlin, no android.* imports, so the standalone
+ * JVM check in app/ui-check/ can pin the routing off-device.
+ *
+ * Owner order, 29 Nov 06:10 WIB (§19): Back must navigate BACK
+ * inside the app — sub-screens to their parent, parents to Home —
+ * and the app may only exit from Home (and from the two startup
+ * gates, First run and Migration, which have no parent inside the
+ * app). Before v0.4.1 there was no back handling at all, so Back
+ * exited the app from every screen.
+ *
+ * v0.4.2 (§20): the Mining placeholder tab is gone on the owner's
+ * order, so MINING left this graph with it; the address book's
+ * non-picker parent stays Home (it is reached from Settings now,
+ * its tab root having been removed in the same order).
+ *
+ * v0.5.0 (§21): multi-wallet adds WALLETS (the switcher, a Home
+ * sub-screen), WALLET_EDIT and WALLET_REMOVE (its children), and
+ * the Browser tab root. The create/restore flows now run in two
+ * lives — first-run onboarding and "add another wallet" — so
+ * [parent] takes an [addingWallet] flag: while adding, the phrase
+ * and restore screens return to the Wallets list instead of the
+ * First run gate. The Browser tab's WebView history is handled
+ * before this graph is consulted (MainActivity steps the WebView
+ * back first when it can); the graph only routes the screen.
+ *
+ * v0.5.1 (§22): the Settings currency picker is CURRENCY, a
+ * Settings child. VIEW_PHRASE's parent becomes WALLETS: phrase
+ * viewing moved off Home into the Settings → Wallets list,
+ * one phrase per wallet row.
+ *
+ * v0.5.2 (§23): the bottom tab bar is GONE — Home is the single
+ * hub and every former tab root is a Home sub-screen. QR joins
+ * the graph: the QR screen (my code + scan, reached from the
+ * button beside Home's Market section) is a Home child. No
+ * screen's parent changes: the tab roots already routed Home.
+ *
+ * v0.5.3 (§24): THEME joins the graph — the Settings theme
+ * picker, a Settings child like CURRENCY.
+ *
+ * v0.5.6 (§27): LANGUAGE joins the graph — the Settings
+ * language picker, a Settings child like THEME.
+ */
+enum class Screen {
+    FIRST_RUN, SHOW_PHRASE, CONFIRM_PHRASE, RESTORE, MIGRATION, DELETE_CONFIRM,
+    HOME, SEND, SEND_CONFIRM, SENDING, SEND_RESULT, PENDING, HISTORY, RECEIVE,
+    ADDRESS_BOOK, ADDRESS_EDIT, SETTINGS, VIEW_PHRASE,
+    SWAP, SWAP_DETAIL, SWAP_POST_SELL, SWAP_POST_BUY, SWAP_TAKE,
+    SWAP_MANUAL_SELL, SWAP_MANUAL_BUY, BOARD_SIGNIN, MARKET,
+    WALLETS, WALLET_EDIT, WALLET_REMOVE, BROWSER, CURRENCY, QR, THEME, LANGUAGE
+}
+
+object NavGraph {
+    /**
+     * The screen Back lands on from [screen], or null when Back
+     * leaves the app. [bookPicker] is the address book's mode (open
+     * as a Send-recipient picker vs. standalone, from Settings);
+     * [deleteFromMigration] is the delete screen's origin;
+     * [addingWallet] is the create/restore flow's life (adding to
+     * an existing list vs. first-run onboarding).
+     * Every chain of parents ends at HOME (whose parent is null) in
+     * at most a few steps — the JVM check proves termination.
+     */
+    fun parent(
+        screen: Screen,
+        bookPicker: Boolean,
+        deleteFromMigration: Boolean,
+        addingWallet: Boolean = false
+    ): Screen? =
+        when (screen) {
+            // Roots: Back leaves the app from here, and only here.
+            Screen.HOME, Screen.FIRST_RUN, Screen.MIGRATION -> null
+            // Create/restore flow: back to the gate that opened it.
+            Screen.SHOW_PHRASE, Screen.RESTORE ->
+                if (addingWallet) Screen.WALLETS else Screen.FIRST_RUN
+            Screen.CONFIRM_PHRASE -> Screen.SHOW_PHRASE
+            Screen.DELETE_CONFIRM ->
+                if (deleteFromMigration) Screen.MIGRATION else Screen.SETTINGS
+            // Former tab roots and Home's own sub-screens go
+            // straight Home (§23: Home is the only hub now).
+            Screen.SEND, Screen.HISTORY, Screen.RECEIVE, Screen.SETTINGS,
+            Screen.SWAP, Screen.MARKET, Screen.WALLETS, Screen.BROWSER,
+            Screen.QR -> Screen.HOME
+            // Send flow.
+            Screen.SEND_CONFIRM -> Screen.SEND
+            Screen.SENDING, Screen.SEND_RESULT, Screen.PENDING -> Screen.HOME
+            // Address book.
+            Screen.ADDRESS_BOOK -> if (bookPicker) Screen.SEND else Screen.HOME
+            Screen.ADDRESS_EDIT -> Screen.ADDRESS_BOOK
+            Screen.VIEW_PHRASE -> Screen.WALLETS
+            Screen.CURRENCY -> Screen.SETTINGS
+            Screen.THEME -> Screen.SETTINGS
+            Screen.LANGUAGE -> Screen.SETTINGS
+            // Swap flow.
+            Screen.SWAP_DETAIL, Screen.SWAP_POST_SELL, Screen.SWAP_POST_BUY,
+            Screen.SWAP_TAKE, Screen.SWAP_MANUAL_SELL, Screen.SWAP_MANUAL_BUY,
+            Screen.BOARD_SIGNIN -> Screen.SWAP
+            // Wallet management (§21).
+            Screen.WALLET_EDIT, Screen.WALLET_REMOVE -> Screen.WALLETS
+        }
+}

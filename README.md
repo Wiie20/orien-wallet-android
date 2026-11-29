@@ -1,0 +1,75 @@
+# Orien Wallet for Android (Unofficial)
+
+An unofficial Android wallet for **Orien (ORN)** — the blockless, hash-based-signature Layer-1 from Gnosys Labs ([orien.network](https://orien.network)). Orien ships an official wallet for desktop and iOS only; this project brings the same protocol to Android.
+
+The wallet is a native Kotlin app whose cryptography and networking come from the **official Orien Rust library** (`orien-net`), called through a small JNI bridge (`jni-bridge/`). Address derivation and signing are byte-for-byte the official implementation — no re-implemented crypto.
+
+> **Status:** working, in daily use, and deliberately treated as a **test-class wallet**. Read the [Security](#security) section before putting real value in it.
+
+## Features
+
+- **Multi-wallet** — create or restore any number of 24-word wallets, one-tap switching, per-wallet balances, Bitget-style wallet list with totals
+- **Send / Receive** — official fee rule (0.1%, min 0.000001 ORN, max 1 ORN), QR receive + QR scan, recently-used recipients
+- **Swap board** — live ORN⇄SOL atomic-swap offers from orien.network, best-ask price ladder, sell in ORN or USD terms
+- **Activity** — full payment history per wallet
+- **In-app browser** — orien.network inside the app, with working file upload and JS dialogs, and **no JavaScript bridge** into the wallet
+- **10 themes** — Orien Purple, Dark, Light, Ocean Blue, Gold, Emerald, Sakura, Sunset, Maroon, Monochrome; applied instantly
+- **16 languages** — English, Bahasa Indonesia, Bahasa Melayu, 简体中文, Español, Português, हिन्दी, Tiếng Việt, ไทย, Русский, 日本語, 한국어, Türkçe, العربية, Français, Deutsch; applied instantly (Arabic strings are translated; layout stays LTR in this version)
+- **Currencies** — balances valued in 18 world currencies at the live board rate
+
+## Download
+
+Grab the APK from **[Releases](../../releases)**. Current release: **v0.5.8**.
+
+Verify what you downloaded:
+
+- SHA-256 of `orien-wallet-release-v058.apk`: `b6a8379ea965a289aab6cad63cf7e8a4955ab2d5993650842a6a32ac53dbfcf9`
+- Signing certificate SHA-256 (must match on every release, so updates install in place):
+  `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
+
+## Security
+
+Security work on this wallet is documented, not vibes:
+
+- **Audits** — three written reviews ship in this repo: [SECURITY-REVIEW.md](SECURITY-REVIEW.md), [SECURITY-REVIEW-2.md](SECURITY-REVIEW-2.md), [SECURITY-REVIEW-3.md](SECURITY-REVIEW-3.md). The full development protocol, including every security decision and its reasoning, is in [PROTOCOL.md](PROTOCOL.md).
+- **Secret scans** — every release APK is scanned before publication for any fragment of the real wallet phrases, fixture secrets, and the release keystore password (904 patterns over every byte of the APK). Result for every shipped release, including v0.5.8: **0 hits**. The published source tree has been scanned the same way.
+- **App hardening** — permissions are INTERNET + CAMERA only; `allowBackup=false`; all phrase screens use `FLAG_SECURE`; the WebView exposes **no JavaScript interface** to pages; the app contains **no logging calls** that could leak key material; wallet files live only in app-private storage.
+- **Release signing** — all releases are signed with one certificate (fingerprint above). An APK with a different fingerprint did not come from this project.
+
+### Honest warnings — read these
+
+- **No-lock design, by the owner's explicit choice.** This wallet has **no password, PIN, or biometric lock**: the master wallet file is stored unsealed in the app's private storage because the owner found password unsealing too slow on his phone. Consequence: **anyone who gets the unlocked phone can take the ORN.** This is a documented, deliberate trade-off for a test wallet — it is not a bug that will be "fixed" silently, and you should not store meaningful value in a build with this design.
+- **The network itself is young.** All four Orien validators currently run on **one physical host**. Orien has no block explorer and no transaction hashes by design; a payment is identified by (sender address, payment sequence).
+- **Unofficial.** This is a community project, not a Gnosys Labs product. The 24-word phrases are **not BIP39**, even though they use the BIP39 wordlist — only restore them in Orien software.
+- **Use small amounts.** Treat this wallet the way its owner does: a test wallet for small balances.
+
+## Building from source
+
+Requirements: JDK 17, Android SDK 34 + NDK, Rust with `cargo-ndk` (for the bridge), Python 3 (release checks).
+
+```bash
+# 1. Build the Rust bridge against the official orien source
+#    (clone https://github.com/GnosysLabs/orien alongside this repo —
+#     see jni-bridge/build-android.sh and PROTOCOL.md for the exact layout)
+bash jni-bridge/build-android.sh
+
+# 2. Run the JVM regression harness (pure-Kotlin logic: fees, swap math,
+#    price ladder, themes, all 16 language tables, refresh gates)
+bash app/ui-check/run-check.sh
+
+# 3. Build the release APK (needs the release keystore — yours will differ;
+#    a debug build works without it via the standard Gradle tasks)
+bash build-release-apk.sh
+```
+
+## Layout
+
+- `app/` — the Android app (Kotlin, programmatic UI, no AndroidX)
+- `app/ui-check/` — standalone JVM test harness for the app's pure logic
+- `jni-bridge/` — Rust JNI bridge over the official `orien-net` crate
+- `PROTOCOL.md` — the complete development protocol and decision log
+- `SWAP-RESEARCH.md` — how the ORN⇄SOL atomic-swap board works
+
+## Disclaimer
+
+Unofficial community software, provided as-is, no warranty. Cryptocurrency is risky; this wallet is test-class (see the warnings above). Never enter your phrase anywhere except the app's own restore screen, and never share it with anyone.

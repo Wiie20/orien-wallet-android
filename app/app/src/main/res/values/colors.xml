@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The 3D icon artwork's own backdrop tone (#1E054C), sampled from the asset (v0.5.3, §24) — the adaptive foreground's edges blend into it. -->
+    <color name="ic_launcher_background">#1E054C</color>
+</resources>

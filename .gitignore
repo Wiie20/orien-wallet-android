@@ -1,0 +1,13 @@
+toolchain/
+toolchain-venv/
+orien-src/
+test-wallet/
+.gradle/
+.kotlin/
+build/
+*.apk
+local.properties
+secret-scan-*.py
+__pycache__/
+jni-bridge/target/
+*.log
