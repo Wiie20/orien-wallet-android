@@ -2662,3 +2662,243 @@ names under every language. The fix:
 - The bridge sources were not touched. No device
   testing — the owner's phone is the real test, as with
   every release.
+
+## §30 — v0.6.0 (versionCode 18): built-in Solana account, app PIN, three layout orders (owner's orders 30 Nov 04:57–05:20 WIB)
+
+### The Solana account model
+
+Each Orien wallet can hold ONE linked Solana account. The
+account has its OWN BIP39 phrase — 24 words at creation, real
+BIP39 checksum; restore accepts 12 or 24 words — and its key is
+derived by SLIP-0010 Ed25519 at **m/44'/501'/0'/0'** (the
+Phantom/Solflare standard path).
+
+This DELIBERATELY diverges from the desktop wallet's model
+(SWAP-RESEARCH.md): the desktop derives its Solana key from the
+Orien phrase itself (`Wallet::solana_secret()` =
+`blake3::derive_key("orien wallet solana 2026-11-16 ed25519",
+seed)`). The owner ruled the two phrases must never double as
+each other — the Orien phrase is drawn from the same 2048-word
+list but is NOT a BIP39 phrase (no checksum semantics), and
+conflating them would make one paper backup silently control
+both assets under two different schemes. The Android wallet
+therefore never derives, offers, or accepts the Orien phrase as
+the Solana phrase; the create screen's warning says so in the
+user's language and tells the user to keep the two papers
+apart. A consequence, stated plainly: a Solana account created
+here is NOT the Solana account the desktop wallet would show
+for the same Orien wallet — board-swap interop with the desktop
+account is a later phase, not this one.
+
+Wordlist note: the bridge embeds the BIP39 English wordlist by
+`include_str!` of orien-src's `words.txt`, verified
+byte-identical to the official BIP39 English list (see the
+verification evidence below) — one list, two schemes, kept
+separate by construction.
+
+### Storage
+
+`solana.json` in the wallet's own directory
+(`filesDir/wallets/<id>/`), beside the Orien wallet file,
+written by the bridge through `orien_net::store::write_replacing`
+(atomic replace, mode 0600). Per the standing no-lock decision
+(§17) the file is unsealed: it holds the phrase and the derived
+address. Removing a wallet deletes its directory, the Solana
+account included. The Solana balances cache lives in prefs
+under the per-wallet key `wkey("solbal")` and is dropped the
+moment a send completes.
+
+### The split of labour
+
+The Rust bridge (new module `jni-bridge/src/solana.rs`) owns
+everything secret: BIP39 generate/validate (hand-rolled
+HMAC-SHA512 + PBKDF2-2048 seed derivation over the `sha2`
+crate), SLIP-0010 derivation, the `solana.json` store, and
+transaction construction + Ed25519 signing (legacy message
+compiler with privilege merging, payer first; ATA derivation
+with the curve25519 point check). JNI surface:
+`nativeSolanaStatus/Create/Restore/Phrase/UsdcAta/BuildSolTx/
+BuildUsdcTx`. Bridge failures are stable CODES
+(`invalid_phrase`, `bad_checksum`, `already_linked`,
+`not_linked`, `bad_address`, `bad_blockhash`, `bad_amount`,
+`store_error`, `rng_error`) that Kotlin maps through the string
+tables — no English prose crosses the JNI boundary.
+
+Kotlin owns the network: Solana JSON-RPC over HTTPS against
+`https://api.mainnet-beta.solana.com`, falling back to
+`https://solana-rpc.publicnode.com` (getBalance,
+getTokenAccountsByOwner for USDC, getLatestBlockhash,
+sendTransaction), and hands the bridge only public inputs
+(recipient, amount, blockhash). The pure shapes and rules live
+in `Solana.kt` (no android.* imports): strict decimal parsing
+(SOL 9 dp, USDC 6 dp), base58/32-byte address validation, the
+request bodies, and the send rules — a SOL send must cover
+amount + the 5,000-lamport fee; a USDC send must cover the
+amount from the USDC balance and fee (+ the one-time
+2,039,280-lamport ATA rent when the recipient has no USDC
+account) from the SOL balance. A USDC send to an account-less
+recipient prepends CreateAssociatedTokenAccountIdempotent
+(data [1]); the sender pays fee + rent, and the review screen
+says so before anything is signed. USDC mint:
+`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`.
+
+### Where it lives in the UI
+
+Home's assets card gains a Solana row under the ORN row (link
+invitation when unlinked; address, SOL balance and fiat total
+when linked), tapping through to the Solana screen: address
+card with Copy/Share, balances card (SOL, USDC, fiat at the
+live SOL/USD rate via the existing rate machinery), Receive
+(the QR screen's pattern, Solana address), Send (SOL/USDC
+toggle, fresh-balance review, confirm screen, result screen
+with the signature), and Show Solana phrase (FLAG_SECURE). The
+create flow mirrors the Orien one — phrase under FLAG_SECURE,
+then the confirm-words step with three random indices; restore
+mirrors the Orien restore's protected field. All 10 themes
+apply; all screens route through the NavGraph (46 screens).
+
+### Verification evidence (Solana)
+
+- Independent reference: Python — python-mnemonic for BIP39,
+  hand-rolled SLIP-0010 (hmac/hashlib), PyNaCl for Ed25519,
+  base58 — sharing no code with the bridge. Saved in the
+  project as `verify-solana.py` (beside `verify_derivation.py`).
+- The published test mnemonic "abandon"×11 + "about", empty
+  passphrase: BIP39 seed
+  `5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4`;
+  SLIP-0010 official test vector 1 reproduced exactly (master
+  and m/0′ key + chain code); derived key at m/44'/501'/0'/0'
+  `37df573b3ac4ad5b522e064e25b63ea16bcbe79d449e81a0268d1047948bb445`
+  → address **`HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk`**,
+  its USDC ATA `5N3f1tj9v1vc5TUZ8S7mCAnVmjVKrfnzXWhxLaxyZAgt`
+  (bump 254). The bridge derives the identical address — pinned
+  in `cargo test` (21 passed, 0 failed, 1 ignored) alongside
+  the wordlist identity, mnemonic round trip + checksum failure
+  modes, and the ATA.
+- Transaction construction: a sample SOL transfer built by the
+  bridge is byte-identical to the Python reference's signed
+  transaction, and its signature verifies; the USDC transfer
+  shape (with and without the ATA-create instruction) is
+  asserted the same way. Build-only: NO mainnet transaction was
+  sent, and none will be from a build.
+- Read-only mainnet sanity (30 Nov, the app's own request
+  shapes): getBalance of the USDC mint account returned
+  563,544,851,828 lamports (slot 475520618); getBalance of the
+  orien-lock program `DAeXj31NAoSgno7SiFX7t4tWoMDBtpN9rn8c2X7WNtYE`
+  returned 833,120 lamports; getTokenAccountsByOwner for the
+  (unfunded) reference address returned `[]`, correctly;
+  getLatestBlockhash returned a live blockhash. Caveat, stated
+  honestly: getTokenLargestAccounts is 429-rate-limited on both
+  public endpoints, so a real NON-EMPTY token-accounts reply
+  could not be captured — the harness's non-empty parser
+  fixture is shape-faithful but synthesized; the envelope and
+  every other fixture are real captures.
+
+### The app PIN (owner's order, 04:59 WIB: "cuma buat")
+
+A numeric PIN (4–6 digits) gates the app's screens — and
+nothing else. The owner's scope words are the design: the PIN
+is a UI gate ONLY. It does not encrypt, seal, or key any wallet
+file; storage stays exactly the §17 no-lock form. The set-PIN
+screen carries the honest line in all 16 languages (string key
+`pin_honest`): the PIN locks the screen, it does not encrypt
+the wallet, and a forgotten PIN means clearing the app data
+and restoring from the phrases.
+
+- Record (plain prefs, key `pinRecord`):
+  `v1:<iterations>:<salt hex>:<hash hex>` — 16 random salt
+  bytes, iterated SHA-256 (h0 = SHA256(salt‖PIN),
+  h_i = SHA256(h_{i−1}‖salt), 20,000 iterations), constant-time
+  compare. Verification is milliseconds — unlocking is instant,
+  with none of the Argon2id unseal lag the owner rejected. The
+  PIN itself is never stored or logged. A corrupt record parses
+  as NO PIN: damaged prefs can never lock the owner out
+  forever.
+- Triggers: the pad shows on cold start before any wallet
+  content, and whenever the app returns to the foreground after
+  being backgrounded (screen off / app switch — decided in
+  onStop, shown immediately, so the recents snapshot and the
+  returning frame show the pad, never wallet data). While
+  locked, the lock surface is the ONLY content (show() replaces
+  the whole view tree) and carries FLAG_SECURE. In-flow system
+  UI the app itself launched (QR scanner, browser file
+  chooser/camera, share sheets) sets an internal-return flag
+  and does not re-lock.
+- Wrong PIN: no wipe, no permanent lockout. After 5 consecutive
+  failures an escalating delay applies (5 s, doubling, capped
+  at 60 s); the counter and timestamp persist in prefs so a
+  kill-and-reopen cannot reset an earned delay.
+- Pure logic in `PinLock.kt`, pinned in the JVM harness —
+  including a cross-implementation hash vector computed
+  independently in Python (PIN 1357, salt
+  `00112233445566778899aabbccddeeff`, 20,000 iterations →
+  `26326ad441a7c39095b976e3bf61864f1ae1b7d3e33e72d6e210e983de36e84a`),
+  the delay ladder, and the lock decision table. Settings →
+  PIN offers set / change / remove; change and remove first
+  prove the current PIN under the same delay rules.
+
+### Three layout orders folded into this build
+
+- Swap screen reorder (owner, 05:13 WIB): "Your swaps" + the
+  four action buttons (Post sell / Post buy / Sell with a code /
+  Buy with a code) now sit at the very TOP; "Recently completed"
+  in the middle; the open-offers list at the very BOTTOM.
+  Layout only — same cards, buttons, texts, actions, data.
+- Compact open offers (owner, 05:15 + 05:16 WIB: "Ukuran open
+  offer diperkecil", then "Ini terlalu renggang"): the
+  open-offer card is built compact on purpose, at roughly half
+  its former height — 5dp vertical padding (against the
+  standard card's 16), tight text lines (2dp under each,
+  against 12), a step smaller type (14.5/13), a 6dp gap between
+  cards, and a 36dp Take button (the standard 48dp button was
+  the tallest element in the card). Every line survives — ORN
+  amount, SOL amount, per-ORN rate with USD + IDR equivalents,
+  seller name — and the Take button stays full-width. Open
+  offers ONLY: "Your swaps" cards, the other board cards and
+  Home's swap card keep the standard card.
+- Wallets screen reorder (owner, 05:20 WIB): "Create new
+  wallet" and "Restore wallet" now sit directly under the
+  total-balance header; the wallet rows move BELOW the buttons;
+  Back stays at the bottom. Layout only — same rows, active
+  border/tag and ⋮ menus.
+
+### Strings
+
+54 new keys (the Solana set + `sol_restore_body` + the PIN set)
+in all 16 languages: each table now carries 465 keys, proven by
+the Language suite (identical key sets, no blanks or
+duplicates, placeholder parity, no 64-hex-looking values).
+
+### Verification
+
+- JVM harness: ALL CHECKS PASSED — FeeMath, USD, NavGraph
+  (46 screens, LOCK a root: Back exits, never routes around the
+  gate), PullTracker, Recents, Wallets, Currencies, SwapMath,
+  QrPixels, Price ladder, Theme (10 palettes), Language
+  (16 tables of 465 keys), Chooser, RefreshGate, Solana
+  (amounts + addresses + send rules + RPC shapes), PIN
+  (format + pinned hash vector + records + delay ladder +
+  lock decision).
+- Bridge: `cargo test` 21 passed, 0 failed, 1 ignored (the
+  Solana suite: wordlist identity, BIP39 seed, SLIP-0010
+  vectors, reference-address derivation, ATA, SOL/USDC
+  transaction shapes + signature verification).
+- Release build: BUILD SUCCESSFUL;
+  `orien-wallet-release-v060.apk`, 6,405,247 bytes,
+  SHA-256
+  a983b0d0f25cdd17d8bc933cdfaa5f1040553859b248c8dce5e60ddace445e83.
+- Secret scan (`secret-scan-v060.py`, §21.4 method extended
+  with the §30 Solana vectors: 927 patterns over the raw APK
+  and each of its 33 zip entries): **0 hits**.
+- Certificate: apksigner signer SHA-256
+  `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
+  — the standing release certificate, unchanged, so v0.6.0
+  updates v0.5.8 in place.
+- Permissions (aapt badging): INTERNET + CAMERA only —
+  unchanged. versionCode 18 / versionName "0.6.0"
+  (aapt-verified).
+- Build note: the first release attempt collided with a stale
+  Gradle daemon left by an interrupted run (journal-cache lock,
+  no output produced); the daemon was killed and the rebuild
+  ran clean. No device testing — the owner's phone is the real
+  test, as with every release. Not uploaded, not published.

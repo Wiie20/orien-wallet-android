@@ -15,9 +15,11 @@ The wallet is a native Kotlin app whose cryptography and networking come from th
 
 ## Features
 
-- **Multi-wallet** — create or restore any number of 24-word wallets, one-tap switching, per-wallet balances, Bitget-style wallet list with totals
+- **Multi-wallet** — create or restore any number of 24-word wallets, one-tap switching, per-wallet balances, wallet list with totals (Create/Restore sit right under the total)
+- **Built-in Solana account** — one Solana account linked to each Orien wallet, with its **own BIP39 phrase** (24 words; restore accepts 12 or 24), standard Phantom-compatible derivation (SLIP-0010, m/44'/501'/0'/0'). SOL and USDC balances, receive by QR, and SOL/USDC sends (including creating the recipient's USDC token account when needed). Note: this deliberately differs from the desktop wallet, which derives its Solana key from the Orien phrase — here the two phrases never double as each other, so a phone-created Solana account is *not* the desktop's Solana account for the same wallet
+- **PIN lock screen** — optional 4–6 digit PIN (Settings → PIN), asked on cold start and whenever the app returns from the background/screen-off. It is a **UI gate only** (see the warnings below): only a salted, iterated hash of the PIN is stored, and unlocking is instant
 - **Send / Receive** — official fee rule (0.1%, min 0.000001 ORN, max 1 ORN), QR receive + QR scan, recently-used recipients
-- **Swap board** — live ORN⇄SOL atomic-swap offers from orien.network, best-ask price ladder, sell in ORN or USD terms
+- **Swap board** — live ORN⇄SOL atomic-swap offers from orien.network, best-ask price ladder, sell in ORN or USD terms; your swaps and the action buttons sit on top, open offers (compact cards) at the bottom
 - **Activity** — full payment history per wallet
 - **In-app browser** — orien.network inside the app, with working file upload and JS dialogs, and **no JavaScript bridge** into the wallet
 - **10 themes** — Orien Purple, Dark, Light, Ocean Blue, Gold, Emerald, Sakura, Sunset, Maroon, Monochrome; applied instantly
@@ -26,11 +28,11 @@ The wallet is a native Kotlin app whose cryptography and networking come from th
 
 ## Download
 
-Grab the APK from **[Releases](../../releases)**. Current release: **v0.5.8**.
+Grab the APK from **[Releases](../../releases)**. Current release: **v0.6.0**.
 
 Verify what you downloaded:
 
-- SHA-256 of `orien-wallet-release-v058.apk`: `b6a8379ea965a289aab6cad63cf7e8a4955ab2d5993650842a6a32ac53dbfcf9`
+- SHA-256 of `orien-wallet-release-v060.apk`: `a983b0d0f25cdd17d8bc933cdfaa5f1040553859b248c8dce5e60ddace445e83`
 - Signing certificate SHA-256 (must match on every release, so updates install in place):
   `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
 

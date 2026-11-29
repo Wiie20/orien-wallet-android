@@ -391,6 +391,45 @@ class MainActivity : Activity() {
      * (§23): set before opening Send, consumed by its build. */
     private var sendPrefill: String? = null
 
+    // Built-in Solana account state (§30, v0.6.0): the ACTIVE
+    // wallet's linked Solana address (null = none linked, or not
+    // read yet this session — the Solana screen and the Home row
+    // read the bridge status on build), the create flow's phrase
+    // in flight (mirrors pendingPhrase), and the send flow's
+    // fields and reviewed quote. All of it is per-wallet state:
+    // resetWalletScopedState clears it on a switch.
+    private var solanaAddress: String? = null
+    private var pendingSolanaPhrase: String? = null
+    private var solanaConfirmIndices: List<Int> = emptyList()
+    private var homeSolBalance: TextView? = null
+    private var homeSolFiat: TextView? = null
+    private var homeSolSub: TextView? = null
+    private var solBalSolLine: TextView? = null
+    private var solBalUsdcLine: TextView? = null
+    private var solBalFiatLine: TextView? = null
+    private var solSendAssetUsdc = false
+    private var solSendToText = ""
+    private var solSendAmountText = ""
+    private var solSendQuote: JSONObject? = null
+    private var solSendResultSig: String? = null
+
+    // App PIN state (§30, v0.6.0): the gate is UI-only — these
+    // fields track whether the pad is up and whether the app has
+    // been backgrounded since it was last unlocked. The PIN
+    // record itself lives in the prefs (PinLock); the PIN is
+    // never held in a field.
+    private var appLocked = false
+    private var backgroundedSinceStop = false
+    /** Set before launching an in-flow system UI (the QR scanner,
+     * the browser's file chooser / camera capture, a share sheet):
+     * returning from those is not "coming back to the app", so
+     * the PIN pad does not fire for them. Consumed by onStop. */
+    private var expectingInternalReturn = false
+    /** The Settings → PIN flow's stage and the candidate PIN
+     * between its enter and confirm steps. */
+    private var pinFlowStage = 0
+    private var pinCandidate: String? = null
+
     /** The signature of what renderHistory last painted (§23):
      * a refresh that returns identical entries ends quietly —
      * the list is not rebuilt, so it cannot flicker or jump. */
@@ -800,6 +839,11 @@ class MainActivity : Activity() {
         swapDetailId = null
         takeOfferJson = null
         swapDetailPaintedKey = null
+        // §30: the Solana link belongs to the wallet too — the
+        // next wallet reads its own status on demand.
+        solanaAddress = null
+        solSendQuote = null
+        solSendResultSig = null
     }
 
     /** Register a just-created/restored wallet and make it
@@ -960,6 +1004,23 @@ class MainActivity : Activity() {
         // (see ensureRegistry); the sealed check below then runs
         // on wallet #1 in its new home, as before.
         ensureRegistry()
+        // §30: the PIN gate comes before ANY wallet content. With
+        // a PIN set and at least one wallet on the phone, the pad
+        // is the first thing shown; the startup routing (which
+        // loads the wallet and resumes swaps) runs only after the
+        // unlock, from showLock's success path.
+        if (pinIsSet() && activeWalletId != null) {
+            appLocked = true
+            showLock()
+            return
+        }
+        routeStartup()
+    }
+
+    /** Where a cold start lands — also where a PIN unlock lands
+     * (§30): the gates in order, exactly as onCreate routed them
+     * before the PIN existed. */
+    private fun routeStartup() {
         when {
             activeWalletId == null -> showFirstRun()
             !File(dir(), "wallet").isFile -> showWallets()
@@ -995,18 +1056,51 @@ class MainActivity : Activity() {
         }
     }
 
-    // NOTE (owner decision, section 17): there is deliberately no
-    // onStop auto-lock. The app has no lock at all.
+    // The PIN gate's lifecycle (§30, v0.6.0 — this SUPERSEDES the
+    // §17 note that stood here: the app now has a lock SCREEN,
+    // though still no lock on the wallet itself). The owner's
+    // rule: "kalo layar mati dia harus masukin pin" — whenever
+    // the app has been backgrounded (screen off, app switch,
+    // another app in front), coming back means the pad. onStop is
+    // where "backgrounded" becomes true; it also swaps the wallet
+    // UI for the opaque pad immediately, so the view the system
+    // could snapshot while we are away is the pad (which is
+    // FLAG_SECURE besides), never wallet data. In-flow system UI
+    // the app itself launched (scanner, chooser, share sheet)
+    // sets expectingInternalReturn first and does not count.
+    override fun onStop() {
+        super.onStop()
+        if (isFinishing) return
+        if (expectingInternalReturn) {
+            expectingInternalReturn = false
+            return
+        }
+        backgroundedSinceStop = true
+        if (pinIsSet() && !appLocked && activeWalletId != null) {
+            appLocked = true
+            showLock()
+        }
+    }
 
     /** Returning to the app refreshes whatever data screen is
      * showing (§19) — a screen left open must not sit on hours-old
      * data. The refresh functions dedupe, so a resume that lands
-     * while a refresh is already running costs nothing. */
+     * while a refresh is already running costs nothing. §30: a
+     * resume that finds the gate armed shows the pad instead —
+     * and while the pad is up, nothing refreshes. */
     override fun onResume() {
         super.onResume()
+        if (appLocked) return
+        if (PinLock.shouldLock(pinIsSet(), backgroundedSinceStop)) {
+            appLocked = true
+            showLock()
+            return
+        }
+        backgroundedSinceStop = false
         when (screen) {
             Screen.HOME -> refreshHome()
             Screen.HISTORY -> refreshHistory(showError = false)
+            Screen.SOLANA -> showSolana()
             else -> {}
         }
     }
@@ -1072,6 +1166,19 @@ class MainActivity : Activity() {
             Screen.THEME -> showTheme()
             Screen.LANGUAGE -> showLanguage()
             Screen.QR -> showQr()
+            Screen.SOLANA -> showSolana()
+            Screen.SOLANA_PHRASE ->
+                if (pendingSolanaPhrase != null) showSolanaPhrase() else showSolana()
+            Screen.SOLANA_CONFIRM -> showSolanaConfirmPhrase()
+            Screen.SOLANA_RESTORE -> showSolanaRestore()
+            Screen.SOLANA_RECEIVE -> showSolanaReceive()
+            Screen.SOLANA_SEND -> showSolanaSend()
+            Screen.SOLANA_SEND_CONFIRM ->
+                if (solSendQuote != null) showSolanaSendConfirm() else showSolanaSend()
+            Screen.SOLANA_SEND_RESULT -> showSolana()
+            Screen.SOLANA_VIEW_PHRASE -> showSolanaViewPhrase()
+            Screen.PIN -> showPin()
+            Screen.LOCK -> showLock()
             else -> showHome()
         }
     }
@@ -1693,9 +1800,10 @@ class MainActivity : Activity() {
             totalRow.addView(walletsTotalFiat)
             col.addView(totalRow)
             body(col, tr("wallets_hint"), MUTED, 13.5f)
-            for (row in walletRowsModel()) {
-                walletRow(col, row)
-            }
+            // §30 (v0.6.0, owner's reorder): the create/restore
+            // buttons sit directly under the header, the wallet
+            // rows BELOW them — the rows, their menus and the
+            // Back button are exactly as before.
             button(col, tr("create_wallet"), filled = true) { btn ->
                 addingWallet = true
                 beginCreateWallet(btn)
@@ -1703,6 +1811,9 @@ class MainActivity : Activity() {
             button(col, tr("restore_wallet")) {
                 addingWallet = true
                 showRestore()
+            }
+            for (row in walletRowsModel()) {
+                walletRow(col, row)
             }
             button(col, tr("back")) { showHome() }
             paintWalletMoney()
@@ -2113,6 +2224,7 @@ class MainActivity : Activity() {
                 )
             }
             return try {
+                expectingInternalReturn = true
                 startActivityForResult(intent, REQ_FILE)
                 true
             } catch (_: Exception) {
@@ -2237,6 +2349,7 @@ class MainActivity : Activity() {
         }
         pendingCapture = uri
         return try {
+            expectingInternalReturn = true
             startActivityForResult(intent, REQ_FILE)
             true
         } catch (_: Exception) {
@@ -2726,6 +2839,65 @@ class MainActivity : Activity() {
             ornRow.addView(ornValues)
             assets.addView(ornRow)
 
+            // The Solana row (§30, v0.6.0): the desktop-parity
+            // slot the asset list always promised. It shows the
+            // ACTIVE wallet's linked Solana account — its SOL
+            // balance and the account's total fiat value — or,
+            // when no account is linked, an invitation to link
+            // one. Tapping opens the Solana screen either way.
+            // Painted cache-first like everything on Home; the
+            // fetch below repaints it in place.
+            assets.addView(View(this).apply {
+                setBackgroundColor(CARD_STROKE)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+            ).apply { topMargin = dp(12); bottomMargin = dp(12) })
+            val solRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { showSolana() }
+            }
+            solRow.addView(TextView(this).apply {
+                text = "☰"
+                textSize = 21f
+                setTextColor(ACCENT)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(dp(38), dp(38)))
+            val solNames = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            solNames.addView(TextView(this).apply {
+                text = "Solana"
+                textSize = 17.5f
+                setTextColor(PRIMARY)
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            homeSolSub = TextView(this).apply {
+                text = tr("sol_link_cta")
+                textSize = 14f
+                setTextColor(MUTED)
+            }
+            solNames.addView(homeSolSub)
+            solRow.addView(solNames, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val solValues = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            homeSolBalance = TextView(this).apply {
+                text = "—"
+                textSize = 17.5f
+                setTextColor(PRIMARY)
+                gravity = Gravity.END
+            }
+            solValues.addView(homeSolBalance)
+            homeSolFiat = TextView(this).apply {
+                textSize = 14.5f
+                setTextColor(MUTED)
+                gravity = Gravity.END
+            }
+            solValues.addView(homeSolFiat)
+            solRow.addView(solValues)
+            assets.addView(solRow)
+            paintHomeSolFromCache()
+
             // Swap card (§22): the board comes to Home — a
             // cache-first preview of the open offers with their
             // plain prices; the whole card opens the Swap tab.
@@ -2812,6 +2984,7 @@ class MainActivity : Activity() {
             lastOrnUsd = prefs().getString("ornUsd", null)?.toDoubleOrNull()
             renderCachedHome()
             refreshHome()
+            fetchSolanaHome()
             startPricePoll()
             if (!homeAutoRunning) {
                 homeAutoRunning = true
@@ -3438,6 +3611,7 @@ class MainActivity : Activity() {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, address)
                     }
+                    expectingInternalReturn = true
                     startActivity(Intent.createChooser(share, tr("share_address")))
                 }
             )
@@ -3531,6 +3705,7 @@ class MainActivity : Activity() {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, address)
                         }
+                        expectingInternalReturn = true
                         startActivity(Intent.createChooser(share, tr("share_address")))
                     }
                 )
@@ -4043,6 +4218,7 @@ class MainActivity : Activity() {
 
     private fun scanQr() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            expectingInternalReturn = true
             startActivityForResult(Intent(this, ScanActivity::class.java), REQ_SCAN)
         } else {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
@@ -4052,6 +4228,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_CAMERA && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            expectingInternalReturn = true
             startActivityForResult(Intent(this, ScanActivity::class.java), REQ_SCAN)
         } else if (requestCode == REQ_CAMERA) {
             toast(tr("camera_permission"))
@@ -4995,6 +5172,15 @@ class MainActivity : Activity() {
             col.addView(swapStatusLine)
             swapMySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             col.addView(swapMySlot)
+            // §30 (v0.6.0, owner's reorder): the four action
+            // buttons sit directly under "Your swaps" — the two
+            // form one unit at the TOP of the screen now. They
+            // used to be added after the board slot, at the very
+            // bottom; only their position changed, nothing else.
+            button(col, tr("post_sell_btn")) { showSwapPostSell() }
+            button(col, tr("post_buy_btn")) { showSwapPostBuy() }
+            button(col, tr("sell_code_btn")) { showSwapManualSell() }
+            button(col, tr("buy_code_btn")) { showSwapManualBuy() }
             swapBoardSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             col.addView(swapBoardSlot)
             // Cache-first (§19): the board's last known offers and
@@ -5024,10 +5210,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("post_sell_btn")) { showSwapPostSell() }
-            button(col, tr("post_buy_btn")) { showSwapPostBuy() }
-            button(col, tr("sell_code_btn")) { showSwapManualSell() }
-            button(col, tr("buy_code_btn")) { showSwapManualBuy() }
             // §24: the manual "Refresh swaps" button is gone —
             // pull is the only manual refresh gesture in the app,
             // and this screen never had it; the board still loads
@@ -5207,17 +5389,11 @@ class MainActivity : Activity() {
             button(board, tr("sign_in_board")) { showBoardSignIn() }
         }
         paintBoardMine(board)
-        body(board, tr("open_offers"), PRIMARY, 16f)
-        val offers = boardOffers
-        when {
-            offers == null -> body(board, tr("offers_appear"), MUTED, 15f)
-            offers.length() == 0 -> body(board, tr("board_empty"), MUTED, 15f)
-            else -> for (i in 0 until offers.length()) {
-                val offer = offers.optJSONObject(i) ?: continue
-                if (offer.optString("state") != "open") continue
-                offerRow(board, offer)
-            }
-        }
+        // §30 (v0.6.0, owner's reorder): inside the board card,
+        // "Recently completed" now paints BEFORE "Open offers" —
+        // the offers list is the LAST thing on the screen. The
+        // board's own furniture above (header, sign-in, your
+        // offers & takes) did not move.
         val history = boardHistory
         if (history != null && history.length() > 0) {
             body(board, tr("recently_completed"), PRIMARY, 16f)
@@ -5232,6 +5408,17 @@ class MainActivity : Activity() {
                         (if (!item.isNull("at")) " · ${timeText(item.optLong("at"))}" else ""),
                     SECONDARY, 14.5f
                 )
+            }
+        }
+        body(board, tr("open_offers"), PRIMARY, 16f)
+        val offers = boardOffers
+        when {
+            offers == null -> body(board, tr("offers_appear"), MUTED, 15f)
+            offers.length() == 0 -> body(board, tr("board_empty"), MUTED, 15f)
+            else -> for (i in 0 until offers.length()) {
+                val offer = offers.optJSONObject(i) ?: continue
+                if (offer.optString("state") != "open") continue
+                offerRow(board, offer)
             }
         }
     }
@@ -5252,8 +5439,42 @@ class MainActivity : Activity() {
         optText(view, "problem")?.let { body(c, it, DANGER_TEXT, 14.5f) }
     }
 
+    /** One open offer (§30, v0.6.0, owner's compacting orders —
+     * "Ukuran open offer diperkecil", then "Ini terlalu
+     * renggang"): this card is built compact ON PURPOSE, at
+     * roughly half the height of the standard card — thin
+     * padding (5dp against card()'s 16), tight text lines (2dp
+     * under each, against body()'s 12), a step smaller type, a
+     * 6dp gap between cards, and above all a 36dp Take button
+     * (the standard button is 48dp + margins and was the tallest
+     * element in the card). Every line the roomy card carried is
+     * still here — heading, rate with its USD/IDR equivalents,
+     * seller name, and the full-width Take button, still a sane
+     * tap target. ONLY the open-offers list uses this: "Your
+     * swaps" cards, the board's other cards and Home's swap card
+     * keep the standard card. */
     private fun offerRow(parent: LinearLayout, offer: JSONObject) {
-        val c = card(parent)
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(CARD)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), CARD_STROKE)
+            }
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+        }
+        parent.addView(c, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) })
+        fun line(text: String, color: Int, size: Float, bold: Boolean = false) {
+            c.addView(TextView(this).apply {
+                this.text = text
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(1), 0, dp(1))
+            })
+        }
         val sell = offer.optString("side") == "sell"
         val orn = offer.optString("orn", "0")
         val lamports = offer.optLong("lamports")
@@ -5262,22 +5483,26 @@ class MainActivity : Activity() {
             if (sell) tr("sell_word") else tr("buy_word"),
             formatOrn(orn), formatSol(lamports.toString()), ""
         )
-        body(c, heading, PRIMARY, 16f)
+        line(heading, PRIMARY, 14.5f, bold = true)
         val rate = rateText(orn, lamports)
         val usdRate = perOrnFiatText(lamports, orn)
-        body(
-            c,
+        line(
             (if (rate.isEmpty()) "" else "$rate$usdRate") +
                 (if (sell && !offer.isNull("seller_name")) trf("by_name", offer.optString("seller_name")) else ""),
-            MUTED, 14.5f
+            MUTED, 13f
         )
         if (boardSignedIn) {
-            button(c, tr("take_offer"), filled = false) {
+            val take = styledButton(tr("take_offer"), filled = false) {
                 takeOfferJson = offer
                 showSwapTake()
             }
+            take.textSize = 14f
+            take.minHeight = dp(36)
+            c.addView(take, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(3) })
         } else {
-            body(c, tr("signin_to_take"), MUTED, 14f)
+            line(tr("signin_to_take"), MUTED, 12.5f)
         }
     }
 
@@ -5414,6 +5639,7 @@ class MainActivity : Activity() {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, offerCode)
                         }
+                        expectingInternalReturn = true
                         startActivity(Intent.createChooser(share, tr("share_offer_code")))
                     }
                 )
@@ -5450,6 +5676,7 @@ class MainActivity : Activity() {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, replyCode)
                         }
+                        expectingInternalReturn = true
                         startActivity(Intent.createChooser(share, tr("share_reply_code")))
                     }
                 )
@@ -6147,6 +6374,11 @@ class MainActivity : Activity() {
             button(col, trf("currency_row", displayCurrency().code)) { showCurrency() }
             button(col, trf("theme_row", tr(appTheme.nameKey))) { showTheme() }
             button(col, trf("language_row", appLanguage.label)) { showLanguage() }
+            button(col, trf("pin_row", if (pinIsSet()) tr("pin_on") else tr("pin_off"))) {
+                pinFlowStage = 0
+                pinCandidate = null
+                showPin()
+            }
             button(col, tr("address_book")) { bookPicker = false; showAddressBook() }
             val about = card(col)
             body(about, trf("wallet_version", versionText()), PRIMARY, 16f)
@@ -6360,6 +6592,1070 @@ class MainActivity : Activity() {
                 }
             }
             button(col, tr("back"), filled = true) { showWallets() }
+        }
+    }
+
+    // ------------------------------------------------------------ app PIN (§30)
+
+    private fun pinRecord(): String? = prefs().getString(PinLock.PREF_KEY, null)
+
+    private fun pinIsSet(): Boolean = PinLock.hasPin(pinRecord())
+
+    /** Seconds left of an earned wrong-PIN delay (0 = none). */
+    private fun pinWaitSeconds(): Long {
+        val fails = prefs().getInt(PinLock.FAILS_KEY, 0)
+        val failAt = prefs().getLong(PinLock.FAIL_AT_KEY, 0L)
+        val until = failAt + PinLock.delaySeconds(fails) * 1000
+        val remaining = until - System.currentTimeMillis()
+        return if (remaining > 0) (remaining + 999) / 1000 else 0
+    }
+
+    private fun notePinFailure() {
+        val fails = prefs().getInt(PinLock.FAILS_KEY, 0) + 1
+        prefs().edit()
+            .putInt(PinLock.FAILS_KEY, fails)
+            .putLong(PinLock.FAIL_AT_KEY, System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun resetPinFailures() {
+        prefs().edit()
+            .remove(PinLock.FAILS_KEY)
+            .remove(PinLock.FAIL_AT_KEY)
+            .apply()
+    }
+
+    private fun savePin(pin: String) {
+        val salt = ByteArray(PinLock.SALT_BYTES)
+        java.security.SecureRandom().nextBytes(salt)
+        prefs().edit().putString(PinLock.PREF_KEY, PinLock.newRecord(pin, salt)).apply()
+        resetPinFailures()
+    }
+
+    /** The numeric PIN pad: dots over a 3×4 grid (1–9, ⌫, 0, ✓).
+     * [onSubmit] receives the entered PIN and a clear action —
+     * a rejected PIN clears the pad, an accepted one navigates
+     * away. The pad is themed like every other surface: it is
+     * built from the active palette at show time. */
+    private fun buildPinPad(
+        col: LinearLayout,
+        error: TextView,
+        onSubmit: (String, () -> Unit) -> Unit
+    ) {
+        val entered = StringBuilder()
+        val dots = TextView(this).apply {
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(PRIMARY)
+            setPadding(0, dp(10), 0, dp(16))
+        }
+        col.addView(dots)
+        fun paintDots() {
+            dots.text = if (entered.isEmpty()) "○ ○ ○ ○"
+                else entered.map { "●" }.joinToString(" ")
+        }
+        paintDots()
+        val grid = GridLayout(this).apply { columnCount = 3 }
+        val gridLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        col.addView(grid, gridLp)
+        fun padKey(label: String, action: () -> Unit) {
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 21f
+                setTextColor(PRIMARY)
+                minWidth = dp(48)
+                minHeight = dp(48)
+                background = GradientDrawable().apply {
+                    setColor(INSET)
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), CARD_STROKE)
+                }
+                setOnClickListener { action() }
+            }
+            grid.addView(b, GridLayout.LayoutParams().apply {
+                width = dp(80); height = dp(60)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            })
+        }
+        val clear: () -> Unit = { entered.setLength(0); paintDots() }
+        for (d in 1..9) {
+            padKey(d.toString()) {
+                if (entered.length < 6) { entered.append(d); paintDots() }
+            }
+        }
+        padKey("⌫") {
+            if (entered.isNotEmpty()) { entered.deleteCharAt(entered.length - 1); paintDots() }
+        }
+        padKey("0") {
+            if (entered.length < 6) { entered.append('0'); paintDots() }
+        }
+        padKey("✓") {
+            val pin = entered.toString()
+            if (PinLock.isValidFormat(pin)) {
+                onSubmit(pin, clear)
+            } else {
+                error.text = tr("pin_format")
+            }
+        }
+    }
+
+    /** The lock screen itself: an opaque, FLAG_SECURE surface —
+     * the pad is ALL that exists while it shows (show() replaces
+     * the whole content view, so no wallet view survives behind
+     * it). A correct PIN is an instant hash compare (PinLock) —
+     * no unsealing, no lag — and lands on the startup routing. */
+    private fun showLock() {
+        appLocked = true
+        show(Screen.LOCK, secure = true) { col ->
+            title(col, tr("pin_enter"))
+            body(col, tr("pin_locked_body"), MUTED, 15f)
+            val error = errorLabel(col)
+            val wait = pinWaitSeconds()
+            if (wait > 0) error.text = trf("pin_wait", wait)
+            buildPinPad(col, error) { entered, clear ->
+                val w = pinWaitSeconds()
+                when {
+                    w > 0 -> {
+                        error.text = trf("pin_wait", w)
+                        clear()
+                    }
+                    PinLock.verify(entered, pinRecord()) -> {
+                        resetPinFailures()
+                        appLocked = false
+                        backgroundedSinceStop = false
+                        routeStartup()
+                    }
+                    else -> {
+                        notePinFailure()
+                        val w2 = pinWaitSeconds()
+                        error.text = if (w2 > 0) trf("pin_wait", w2) else tr("pin_wrong")
+                        clear()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Settings → PIN (§30): set / change / remove, staged inside
+     * this one screen by [pinFlowStage] — 0 menu, 1 set:enter,
+     * 2 set:confirm, 3 change:current, 4 change:enter,
+     * 5 change:confirm, 6 remove:current. The honest line
+     * (pin_honest) is on the menu stage, before any PIN exists:
+     * the PIN locks the screen, it does not encrypt the wallet,
+     * and a forgotten PIN means clearing the app data and
+     * restoring from the phrases. Changing or removing first
+     * proves the current PIN under the same delay rules as the
+     * lock screen. */
+    private fun showPin() {
+        show(Screen.PIN, secure = true) { col ->
+            title(col, tr("pin_title"))
+            val error = errorLabel(col)
+            fun currentPad() = buildPinPad(col, error) { entered, clear ->
+                val w = pinWaitSeconds()
+                when {
+                    w > 0 -> {
+                        error.text = trf("pin_wait", w)
+                        clear()
+                    }
+                    PinLock.verify(entered, pinRecord()) -> {
+                        resetPinFailures()
+                        pinFlowStage = if (pinFlowStage == 3) 4 else 0
+                        if (pinFlowStage == 0) {
+                            // Remove flow finished its proof.
+                            prefs().edit().remove(PinLock.PREF_KEY).apply()
+                            toast(tr("pin_removed"))
+                            showSettings()
+                        } else {
+                            showPin()
+                        }
+                    }
+                    else -> {
+                        notePinFailure()
+                        val w2 = pinWaitSeconds()
+                        error.text = if (w2 > 0) trf("pin_wait", w2) else tr("pin_wrong")
+                        clear()
+                    }
+                }
+            }
+            fun newPad(confirmStage: Int, doneToast: String) =
+                buildPinPad(col, error) { entered, _ ->
+                    if (pinCandidate == null) {
+                        pinCandidate = entered
+                        pinFlowStage = confirmStage
+                        showPin()
+                    } else if (entered == pinCandidate) {
+                        savePin(entered)
+                        pinCandidate = null
+                        pinFlowStage = 0
+                        toast(tr(doneToast))
+                        showSettings()
+                    } else {
+                        pinCandidate = null
+                        pinFlowStage = if (confirmStage == 2) 1 else 4
+                        toast(tr("pin_mismatch"))
+                        showPin()
+                    }
+                }
+            when (pinFlowStage) {
+                1 -> {
+                    body(col, tr("pin_enter_new"), PRIMARY, 16f)
+                    newPad(2, "pin_set_done")
+                }
+                2, 5 -> {
+                    body(col, tr("pin_confirm_new"), PRIMARY, 16f)
+                    newPad(if (pinFlowStage == 2) 2 else 5, if (pinFlowStage == 2) "pin_set_done" else "pin_changed")
+                }
+                3, 6 -> {
+                    body(col, tr("pin_enter_current"), PRIMARY, 16f)
+                    currentPad()
+                }
+                4 -> {
+                    body(col, tr("pin_enter_new"), PRIMARY, 16f)
+                    newPad(5, "pin_changed")
+                }
+                else -> {
+                    if (pinIsSet()) {
+                        body(col, tr("pin_body_on"), SECONDARY, 15.5f)
+                        button(col, tr("pin_change"), filled = true) {
+                            pinFlowStage = 3
+                            showPin()
+                        }
+                        button(col, tr("pin_remove")) {
+                            pinFlowStage = 6
+                            showPin()
+                        }
+                    } else {
+                        body(col, tr("pin_body_off"), SECONDARY, 15.5f)
+                        button(col, tr("pin_set"), filled = true) {
+                            pinFlowStage = 1
+                            pinCandidate = null
+                            showPin()
+                        }
+                    }
+                    body(col, tr("pin_honest"), MUTED, 14.5f)
+                    button(col, tr("back"), filled = true) { showSettings() }
+                }
+            }
+            if (pinFlowStage != 0) {
+                button(col, tr("cancel")) {
+                    pinFlowStage = 0
+                    pinCandidate = null
+                    showPin()
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ solana (§30)
+
+    /** Bridge Solana error CODES → localized lines. */
+    private fun solErrorText(code: String?): String = when (code) {
+        "invalid_phrase" -> tr("sol_err_invalid_phrase")
+        "bad_checksum" -> tr("sol_err_bad_checksum")
+        "already_linked" -> tr("sol_err_already_linked")
+        "not_linked" -> tr("sol_err_not_linked")
+        "bad_address" -> tr("sol_err_bad_address")
+        "bad_amount" -> tr("sol_err_bad_amount")
+        else -> tr("sol_err_generic")
+    }
+
+    private fun solCheckText(check: Solana.SendCheck): String = when (check) {
+        Solana.SendCheck.BAD_ADDRESS -> tr("sol_err_bad_address")
+        Solana.SendCheck.BAD_AMOUNT -> tr("sol_err_bad_amount")
+        Solana.SendCheck.INSUFFICIENT_SOL -> tr("sol_err_insufficient_sol")
+        Solana.SendCheck.INSUFFICIENT_USDC -> tr("sol_err_insufficient_usdc")
+        Solana.SendCheck.INSUFFICIENT_FEE -> tr("sol_err_insufficient_fee")
+        Solana.SendCheck.OK -> ""
+    }
+
+    /** One synchronous JSON-RPC round trip, endpoints in order;
+     * the first HTTP-200 reply wins (its "error" object, when
+     * present, is the caller's to read). Null = every endpoint
+     * unreachable. Runs on a background executor only. */
+    private fun solanaRpcSync(body: String): JSONObject? {
+        for (endpoint in Solana.RPC_ENDPOINTS) {
+            try {
+                val conn = URL(endpoint).openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    continue
+                }
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                return JSONObject(text)
+            } catch (_: Exception) {
+                // Next endpoint.
+            }
+        }
+        return null
+    }
+
+    /** The two balance reads as one JSON snapshot:
+     * {lamports, usdcMicro, usdcAccount?} — amounts as decimal
+     * strings. Null when the SOL read itself failed. */
+    private fun fetchSolanaBalancesSync(address: String): JSONObject? {
+        val balReply = solanaRpcSync(Solana.balanceRequest(address)) ?: return null
+        val balResult = balReply.optJSONObject("result") ?: return null
+        val lamports = balResult.opt("value")?.toString() ?: return null
+        val out = JSONObject().put("lamports", lamports).put("usdcMicro", "0")
+        val account = fetchSolanaTokenAccountSync(address)
+        if (account != null) {
+            out.put("usdcAccount", account.first)
+            out.put("usdcMicro", account.second)
+        }
+        return out
+    }
+
+    /** An owner's USDC token account (address, micro balance) —
+     * the first the RPC reports — or null when they have none. */
+    private fun fetchSolanaTokenAccountSync(owner: String): Pair<String, String>? {
+        val reply = solanaRpcSync(Solana.tokenAccountsRequest(owner)) ?: return null
+        val values = reply.optJSONObject("result")?.optJSONArray("value") ?: return null
+        if (values.length() == 0) return null
+        val first = values.optJSONObject(0) ?: return null
+        val pubkey = optText(first, "pubkey") ?: return null
+        val amount = first.optJSONObject("account")?.optJSONObject("data")
+            ?.optJSONObject("parsed")?.optJSONObject("info")
+            ?.optJSONObject("tokenAmount")?.optString("amount")
+        return pubkey to (amount?.takeIf { it.isNotEmpty() } ?: "0")
+    }
+
+    private fun cachedSolana(): JSONObject? {
+        val raw = prefs().getString(wkey("solbal"), null) ?: return null
+        return try { JSONObject(raw) } catch (_: Exception) { null }
+    }
+
+    /** The account's fiat total (SOL at the live rate + USDC at
+     * par), in the display currency; "" when no SOL rate is known. */
+    private fun solanaFiatText(lamports: BigInteger, usdcMicro: BigInteger): String {
+        val solUsd = solRates()["usd"] ?: return ""
+        val totalUsd = lamports.toDouble() / 1e9 * solUsd + usdcMicro.toDouble() / 1e6
+        return "≈ ${fiatFromUsd(totalUsd)}"
+    }
+
+    /** Paint the Home Solana row from the per-wallet cache. */
+    private fun paintHomeSol() {
+        val sub = homeSolSub ?: return
+        val cached = cachedSolana()
+        if (cached == null || !cached.optBoolean("linked")) {
+            setTextIfChanged(sub, tr("sol_link_cta"))
+            setTextIfChanged(homeSolBalance, "—")
+            setTextIfChanged(homeSolFiat, "")
+            return
+        }
+        val address = cached.optString("address")
+        setTextIfChanged(
+            sub,
+            if (address.length > 13) Wallets.truncatedAddress(address) else address
+        )
+        if (cached.has("lamports")) {
+            val lamports = try { BigInteger(cached.optString("lamports")) } catch (_: Exception) { null }
+            val micro = try { BigInteger(cached.optString("usdcMicro", "0")) } catch (_: Exception) { BigInteger.ZERO }
+            if (lamports != null) {
+                setTextIfChanged(homeSolBalance, "${Solana.formatSol(lamports)} SOL")
+                setTextIfChanged(homeSolFiat, solanaFiatText(lamports, micro))
+            }
+        }
+    }
+
+    private fun paintHomeSolFromCache() = paintHomeSol()
+
+    /** Refresh the Home row's data: bridge status (a local read),
+     * then the RPC balances when linked. Lands in the cache and
+     * repaints the row if Home is still showing this wallet. */
+    private fun fetchSolanaHome() {
+        val forDir = dir()
+        val forWallet = walletAddress
+        background({
+            val status = parse(OrienBridge.nativeSolanaStatus(forDir))
+            if (!status.optBoolean("linked")) {
+                JSONObject().put("linked", false)
+            } else {
+                val address = status.optString("address")
+                val out = JSONObject().put("linked", true).put("address", address)
+                fetchSolanaBalancesSync(address)?.let { balances ->
+                    out.put("lamports", balances.optString("lamports"))
+                    out.put("usdcMicro", balances.optString("usdcMicro"))
+                }
+                out
+            }
+        }) { result ->
+            if (walletAddress != forWallet) return@background
+            prefs().edit().putString(wkey("solbal"), result.toString()).apply()
+            if (result.optBoolean("linked")) solanaAddress = result.optString("address")
+            if (screen == Screen.HOME) paintHomeSol()
+        }
+    }
+
+    /** The Solana account screen: status first (cache-free — the
+     * bridge read is a local file), then the linked paint with
+     * its own balance refresh, or the link invitation. */
+    private fun showSolana() {
+        show(Screen.SOLANA, secure = false) { col ->
+            title(col, tr("sol_title"))
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            body(slot, tr("loading"), MUTED, 15f)
+            val forDir = dir()
+            val forWallet = walletAddress
+            background({ parse(OrienBridge.nativeSolanaStatus(forDir)) }) { status ->
+                if (screen != Screen.SOLANA || walletAddress != forWallet) return@background
+                slot.removeAllViews()
+                when {
+                    !status.optBoolean("ok") ->
+                        body(slot, solErrorText(status.optString("error")), SECONDARY, 16f)
+                    !status.optBoolean("linked") -> {
+                        solanaAddress = null
+                        paintSolanaNotLinked(slot)
+                    }
+                    else -> {
+                        val address = status.optString("address")
+                        solanaAddress = address
+                        paintSolanaLinked(slot, address)
+                    }
+                }
+            }
+            button(col, tr("back"), filled = true) { showHome() }
+        }
+    }
+
+    private fun paintSolanaNotLinked(slot: LinearLayout) {
+        body(slot, tr("sol_not_linked_body"), SECONDARY, 15.5f)
+        button(slot, tr("sol_create"), filled = true) { btn ->
+            busyButton(btn, { parse(OrienBridge.nativeSolanaCreate(dir())) }) { result ->
+                if (result.optBoolean("ok")) {
+                    pendingSolanaPhrase = result.optString("phrase")
+                    solanaAddress = result.optString("address")
+                    solanaConfirmIndices = emptyList()
+                    showSolanaPhrase()
+                } else {
+                    toast(solErrorText(result.optString("error")))
+                }
+            }
+        }
+        button(slot, tr("sol_restore")) { showSolanaRestore() }
+    }
+
+    private fun paintSolanaLinked(slot: LinearLayout, address: String) {
+        val c = card(slot)
+        val addrView = TextView(this).apply {
+            text = address
+            textSize = 15f
+            typeface = Typeface.MONOSPACE
+            setTextColor(PRIMARY)
+            background = GradientDrawable().apply {
+                setColor(INSET)
+                cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        c.addView(addrView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) })
+        buttonRow(c,
+            styledButton(tr("copy"), filled = false) {
+                copyText("Solana address", address)
+                toast(tr("address_copied"))
+            },
+            styledButton(tr("share"), filled = false) {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, address)
+                }
+                expectingInternalReturn = true
+                startActivity(Intent.createChooser(share, tr("share_address")))
+            }
+        )
+        val balCard = card(slot)
+        solBalSolLine = TextView(this).apply {
+            text = "… SOL"
+            textSize = 21f
+            setTextColor(PRIMARY)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(4))
+        }
+        balCard.addView(solBalSolLine)
+        solBalUsdcLine = TextView(this).apply {
+            text = "… USDC"
+            textSize = 17f
+            setTextColor(PRIMARY)
+            setPadding(0, 0, 0, dp(4))
+        }
+        balCard.addView(solBalUsdcLine)
+        solBalFiatLine = TextView(this).apply {
+            textSize = 14.5f
+            setTextColor(MUTED)
+        }
+        balCard.addView(solBalFiatLine)
+        // Cache-first paint, then the live refresh.
+        cachedSolana()?.let { cached ->
+            if (cached.optBoolean("linked") && cached.optString("address") == address &&
+                cached.has("lamports")
+            ) {
+                paintSolanaBalanceLines(cached)
+            }
+        }
+        refreshSolanaScreenBalances(address)
+        button(slot, tr("receive"), filled = true) { showSolanaReceive() }
+        button(slot, tr("send")) {
+            solSendAssetUsdc = false
+            solSendToText = ""
+            solSendAmountText = ""
+            showSolanaSend()
+        }
+        button(slot, tr("sol_show_phrase")) { showSolanaViewPhrase() }
+    }
+
+    private fun paintSolanaBalanceLines(balances: JSONObject) {
+        val lamports = try { BigInteger(balances.optString("lamports")) } catch (_: Exception) { return }
+        val micro = try { BigInteger(balances.optString("usdcMicro", "0")) } catch (_: Exception) { BigInteger.ZERO }
+        setTextIfChanged(solBalSolLine, "${Solana.formatSol(lamports)} SOL")
+        setTextIfChanged(solBalUsdcLine, "${Solana.formatUsdc(micro)} USDC")
+        setTextIfChanged(solBalFiatLine, solanaFiatText(lamports, micro))
+    }
+
+    private fun refreshSolanaScreenBalances(address: String) {
+        background({ fetchSolanaBalancesSync(address) }) { balances ->
+            if (screen != Screen.SOLANA || solanaAddress != address) return@background
+            if (balances == null) {
+                setTextIfChanged(solBalSolLine, tr("sol_err_rpc"))
+                return@background
+            }
+            val stored = JSONObject(balances.toString())
+                .put("linked", true).put("address", address)
+            prefs().edit().putString(wkey("solbal"), stored.toString()).apply()
+            paintSolanaBalanceLines(balances)
+        }
+    }
+
+    /** The create flow's phrase screen (FLAG_SECURE), mirroring
+     * the Orien one — but its own title and warning: these words
+     * are a different scheme from the Orien phrase. */
+    private fun showSolanaPhrase() {
+        val words = (pendingSolanaPhrase ?: "").split(" ").filter { it.isNotEmpty() }
+        show(Screen.SOLANA_PHRASE, secure = true) { col ->
+            title(col, tr("sol_phrase_title"))
+            body(col, trf("sol_phrase_warn", words.size))
+            val c = card(col)
+            phraseGrid(c, words)
+            button(col, tr("copy_phrase"), filled = false) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText("Solana recovery phrase", pendingSolanaPhrase ?: "")
+                )
+                toast(tr("phrase_copied"))
+            }
+            button(col, tr("written_down"), filled = true) { showSolanaConfirmPhrase() }
+        }
+    }
+
+    private fun showSolanaConfirmPhrase() {
+        val words = (pendingSolanaPhrase ?: "").split(" ").filter { it.isNotEmpty() }
+        if (words.size != 24) {
+            showSolana()
+            return
+        }
+        if (solanaConfirmIndices.isEmpty()) {
+            solanaConfirmIndices = (0..23).shuffled().take(3).sorted()
+        }
+        show(Screen.SOLANA_CONFIRM, secure = true) { col ->
+            title(col, tr("confirm_title"))
+            body(col, tr("confirm_body"))
+            val fields = solanaConfirmIndices.map { index ->
+                body(col, trf("word_n", index + 1), PRIMARY, 16f)
+                textField(col, trf("word_hint", index + 1),
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            }
+            val error = errorLabel(col)
+            button(col, tr("confirm"), filled = true) {
+                val typed = fields.map { it.text.toString().trim().lowercase() }
+                val expected = solanaConfirmIndices.map { words[it] }
+                if (typed == expected) {
+                    pendingSolanaPhrase = null
+                    solanaConfirmIndices = emptyList()
+                    showSolana()
+                } else {
+                    error.text = tr("words_mismatch")
+                }
+            }
+        }
+    }
+
+    /** Restore the linked account from its BIP39 phrase
+     * (FLAG_SECURE, like the Orien restore): 12 or 24 words,
+     * validated — words AND checksum — by the bridge. */
+    private fun showSolanaRestore() {
+        show(Screen.SOLANA_RESTORE, secure = true) { col ->
+            title(col, tr("sol_restore"))
+            body(col, tr("sol_restore_body"))
+            val phraseField = EditText(this).apply {
+                hint = tr("restore_hint")
+                inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                minLines = 3
+                setTextColor(PRIMARY)
+                setHintTextColor(MUTED)
+                background = GradientDrawable().apply {
+                    setColor(INSET)
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), CARD_STROKE)
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnLongClickListener { true }
+                customSelectionActionModeCallback = object : ActionMode.Callback {
+                    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
+                    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
+                    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+                    override fun onDestroyActionMode(mode: ActionMode?) {}
+                }
+            }
+            col.addView(phraseField, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) })
+            val error = errorLabel(col)
+            button(col, tr("sol_restore"), filled = true) { btn ->
+                val phrase = phraseField.text.toString()
+                val count = phrase.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+                if (count != 12 && count != 24) {
+                    error.text = tr("sol_phrase_count")
+                } else {
+                    busyButton(btn, { parse(OrienBridge.nativeSolanaRestore(dir(), phrase)) }) { result ->
+                        if (result.optBoolean("ok")) {
+                            solanaAddress = result.optString("address")
+                            showSolana()
+                        } else {
+                            error.text = solErrorText(result.optString("error"))
+                        }
+                    }
+                }
+            }
+            button(col, tr("back")) { showSolana() }
+        }
+    }
+
+    /** The linked account's phrase (FLAG_SECURE), from Settings'
+     * Solana area — the Solana screen's own button lands here. */
+    private fun showSolanaViewPhrase() {
+        show(Screen.SOLANA_VIEW_PHRASE, secure = true) { col ->
+            title(col, tr("sol_view_phrase_title"))
+            val entry = walletEntries.firstOrNull { it.id == activeWalletId }
+            body(col, trf("sol_view_phrase_body", entry?.label ?: ""))
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            var loadedPhrase: String? = null
+            background({ parse(OrienBridge.nativeSolanaPhrase(dir())) }) { result ->
+                if (screen != Screen.SOLANA_VIEW_PHRASE) return@background
+                if (result.optBoolean("ok")) {
+                    loadedPhrase = result.optString("phrase")
+                    val words = result.optString("phrase").split(" ").filter { it.isNotEmpty() }
+                    val c = card(slot)
+                    phraseGrid(c, words)
+                } else {
+                    body(slot, solErrorText(result.optString("error")), SECONDARY, 16f)
+                }
+            }
+            button(col, tr("copy_phrase"), filled = false) {
+                val phrase = loadedPhrase
+                if (phrase.isNullOrEmpty()) {
+                    toast(tr("phrase_loading"))
+                } else {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Solana recovery phrase", phrase))
+                    toast(tr("phrase_copied"))
+                }
+            }
+            button(col, tr("back"), filled = true) { showSolana() }
+        }
+    }
+
+    /** Receive for the Solana account: the QR screen's pattern —
+     * a white card with the address as a QR, the address itself,
+     * and Copy/Share. */
+    private fun showSolanaReceive() {
+        val address = solanaAddress
+        if (address == null) {
+            showSolana()
+            return
+        }
+        show(Screen.SOLANA_RECEIVE, secure = false) { col ->
+            title(col, tr("receive"))
+            body(col, tr("sol_receive_body"), MUTED, 15f)
+            val c = card(col)
+            val holder = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = GradientDrawable().apply {
+                    setColor(0xFFFFFFFF.toInt())
+                    cornerRadius = dp(16).toFloat()
+                }
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            }
+            val qrSize = dp(264)
+            qrImage = ImageView(this)
+            holder.addView(qrImage, LinearLayout.LayoutParams(qrSize, qrSize))
+            c.addView(holder)
+            qrNote = TextView(this).apply {
+                text = tr("qr_preparing")
+                textSize = 14f
+                setTextColor(MUTED)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(10), 0, 0)
+            }
+            c.addView(qrNote)
+            val addrView = TextView(this).apply {
+                text = address
+                textSize = 15f
+                typeface = Typeface.MONOSPACE
+                setTextColor(PRIMARY)
+                background = GradientDrawable().apply {
+                    setColor(INSET)
+                    cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            c.addView(addrView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12); bottomMargin = dp(12) })
+            buttonRow(c,
+                styledButton(tr("copy"), filled = false) {
+                    copyText("Solana address", address)
+                    toast(tr("address_copied"))
+                },
+                styledButton(tr("share"), filled = false) {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, address)
+                    }
+                    expectingInternalReturn = true
+                    startActivity(Intent.createChooser(share, tr("share_address")))
+                }
+            )
+            backgroundBounded({ QrPixels.argb(address, qrSize) }) { pixels ->
+                if (screen != Screen.SOLANA_RECEIVE || solanaAddress != address) {
+                    return@backgroundBounded
+                }
+                if (pixels == null) {
+                    qrNote?.text = tr("qr_unavailable_copy")
+                } else {
+                    qrImage?.setImageBitmap(
+                        Bitmap.createBitmap(pixels, qrSize, qrSize, Bitmap.Config.ARGB_8888)
+                    )
+                    qrNote?.text = tr("qr_anyone")
+                }
+            }
+            button(col, tr("back"), filled = true) { showSolana() }
+        }
+    }
+
+    /** The Solana send form: an asset toggle (SOL / USDC), the
+     * recipient, the amount, and a Review step that re-reads
+     * every balance fresh before anything is signed. */
+    private fun showSolanaSend() {
+        val address = solanaAddress
+        if (address == null) {
+            showSolana()
+            return
+        }
+        show(Screen.SOLANA_SEND, secure = false) { col ->
+            title(col, tr("sol_send_title"))
+            val toggle = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val lpA = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { rightMargin = dp(4); bottomMargin = dp(14) }
+            val lpB = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { leftMargin = dp(4); bottomMargin = dp(14) }
+            var toFieldRef: EditText? = null
+            var amountFieldRef: EditText? = null
+            toggle.addView(styledButton("SOL", filled = !solSendAssetUsdc) {
+                if (solSendAssetUsdc) {
+                    solSendToText = toFieldRef?.text?.toString() ?: solSendToText
+                    solSendAmountText = amountFieldRef?.text?.toString() ?: solSendAmountText
+                    solSendAssetUsdc = false
+                    showSolanaSend()
+                }
+            }, lpA)
+            toggle.addView(styledButton("USDC", filled = solSendAssetUsdc) {
+                if (!solSendAssetUsdc) {
+                    solSendToText = toFieldRef?.text?.toString() ?: solSendToText
+                    solSendAmountText = amountFieldRef?.text?.toString() ?: solSendAmountText
+                    solSendAssetUsdc = true
+                    showSolanaSend()
+                }
+            }, lpB)
+            col.addView(toggle)
+
+            body(col, tr("to_label"), PRIMARY, 16f)
+            val toField = textField(col, tr("recipient_hint"),
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 15f
+                setText(solSendToText)
+            }
+            toFieldRef = toField
+            val pasteBtn = styledButton(tr("paste"), filled = false) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                if (!clip.isNullOrEmpty()) {
+                    toField.setText(clip)
+                } else {
+                    toast(tr("clipboard_empty"))
+                }
+            }
+            pasteBtn.textSize = 15f
+            col.addView(pasteBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
+
+            body(col, if (solSendAssetUsdc) tr("sol_amount_usdc") else tr("sol_amount_sol"), PRIMARY, 16f)
+            val balanceLine = TextView(this).apply {
+                textSize = 15f
+                setTextColor(SECONDARY)
+                setPadding(0, 0, 0, dp(6))
+            }
+            col.addView(balanceLine)
+            var balances: JSONObject? = cachedSolana()?.takeIf {
+                it.optBoolean("linked") && it.optString("address") == address && it.has("lamports")
+            }
+            fun paintBalance() {
+                val b = balances
+                balanceLine.text = if (b == null) {
+                    tr("loading")
+                } else if (solSendAssetUsdc) {
+                    trf("sol_balance_fmt", Solana.formatUsdc(
+                        try { BigInteger(b.optString("usdcMicro", "0")) } catch (_: Exception) { BigInteger.ZERO }
+                    ), "USDC")
+                } else {
+                    trf("sol_balance_fmt", Solana.formatSol(
+                        try { BigInteger(b.optString("lamports")) } catch (_: Exception) { BigInteger.ZERO }
+                    ), "SOL")
+                }
+            }
+            paintBalance()
+            val amountRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val amountField = EditText(this).apply {
+                hint = "0.0"
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setTextColor(PRIMARY)
+                setHintTextColor(MUTED)
+                background = GradientDrawable().apply {
+                    setColor(INSET)
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), CARD_STROKE)
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                setText(solSendAmountText)
+            }
+            amountFieldRef = amountField
+            amountRow.addView(amountField,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+            val maxBtn = styledButton(tr("max"), filled = false) { _ ->
+                val b = balances
+                if (b == null) {
+                    toast(tr("balance_unknown_max"))
+                } else if (solSendAssetUsdc) {
+                    val micro = try { BigInteger(b.optString("usdcMicro", "0")) } catch (_: Exception) { BigInteger.ZERO }
+                    amountField.setText(Solana.formatUsdc(micro))
+                } else {
+                    val lamports = try { BigInteger(b.optString("lamports")) } catch (_: Exception) { BigInteger.ZERO }
+                    val max = lamports - Solana.FEE_LAMPORTS
+                    amountField.setText(Solana.formatSol(if (max < BigInteger.ZERO) BigInteger.ZERO else max))
+                }
+            }
+            amountRow.addView(maxBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            col.addView(amountRow)
+            val error = errorLabel(col)
+            button(col, tr("check_send"), filled = true) { btn ->
+                val to = toField.text.toString().trim()
+                val amountText = amountField.text.toString()
+                val amount = if (solSendAssetUsdc) Solana.parseUsdc(amountText) else Solana.parseSol(amountText)
+                when {
+                    !Solana.isValidAddress(to) -> error.text = tr("sol_err_bad_address")
+                    amount == null || amount <= BigInteger.ZERO -> error.text = tr("sol_err_bad_amount")
+                    else -> {
+                        val usdc = solSendAssetUsdc
+                        busyButton(btn, {
+                            val fresh = fetchSolanaBalancesSync(address)
+                                ?: return@busyButton JSONObject().put("ok", false).put("error", "rpc")
+                            val lamports = BigInteger(fresh.optString("lamports"))
+                            val micro = BigInteger(fresh.optString("usdcMicro", "0"))
+                            var destAccount = ""
+                            var createAta = false
+                            if (usdc) {
+                                val recipient = fetchSolanaTokenAccountSync(to)
+                                if (recipient != null) {
+                                    destAccount = recipient.first
+                                } else {
+                                    createAta = true
+                                }
+                            }
+                            val check = if (usdc) {
+                                Solana.checkUsdcSend(micro, lamports, to, amount, createAta)
+                            } else {
+                                Solana.checkSolSend(lamports, to, amount)
+                            }
+                            if (check != Solana.SendCheck.OK) {
+                                return@busyButton JSONObject().put("ok", false).put("error", "check:$check")
+                            }
+                            JSONObject().put("ok", true)
+                                .put("to", to)
+                                .put("usdc", usdc)
+                                .put("amountUnits", amount.toString())
+                                .put("feeLamports", Solana.FEE_LAMPORTS.toString())
+                                .put("ataRentLamports",
+                                    (if (createAta) Solana.ATA_RENT_LAMPORTS else BigInteger.ZERO).toString())
+                                .put("createAta", createAta)
+                                .put("destTokenAccount", destAccount)
+                        }) { result ->
+                            if (result.optBoolean("ok")) {
+                                solSendQuote = result
+                                showSolanaSendConfirm()
+                            } else {
+                                val e = result.optString("error")
+                                error.text = when {
+                                    e == "rpc" -> tr("sol_err_rpc")
+                                    e.startsWith("check:") ->
+                                        solCheckText(Solana.SendCheck.valueOf(e.removePrefix("check:")))
+                                    else -> tr("sol_err_generic")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            button(col, tr("back")) { showSolana() }
+            background({ fetchSolanaBalancesSync(address) }) { fresh ->
+                if (screen != Screen.SOLANA_SEND || solanaAddress != address) return@background
+                if (fresh != null) {
+                    balances = fresh
+                    val stored = JSONObject(fresh.toString())
+                        .put("linked", true).put("address", address)
+                    prefs().edit().putString(wkey("solbal"), stored.toString()).apply()
+                    paintBalance()
+                }
+            }
+        }
+    }
+
+    /** The review screen for a Solana send, and the send itself:
+     * blockhash → bridge builds + signs → sendTransaction. The
+     * bridge re-validates every input it is handed; nothing is
+     * signed before this screen's tap. */
+    private fun showSolanaSendConfirm() {
+        val quote = solSendQuote ?: return showSolanaSend()
+        val usdc = quote.optBoolean("usdc")
+        val amount = try { BigInteger(quote.optString("amountUnits")) } catch (_: Exception) { BigInteger.ZERO }
+        val fee = try { BigInteger(quote.optString("feeLamports")) } catch (_: Exception) { Solana.FEE_LAMPORTS }
+        val rent = try { BigInteger(quote.optString("ataRentLamports", "0")) } catch (_: Exception) { BigInteger.ZERO }
+        show(Screen.SOLANA_SEND_CONFIRM, secure = false) { col ->
+            title(col, tr("check_send"))
+            val c = card(col)
+            body(c, tr("to_label"), MUTED, 14.5f)
+            body(c, quote.optString("to"), PRIMARY, 15f)
+            body(c, tr("amount_row"), MUTED, 14.5f)
+            body(c, if (usdc) "${Solana.formatUsdc(amount)} USDC" else "${Solana.formatSol(amount)} SOL", PRIMARY, 18f)
+            body(c, tr("network_fee"), MUTED, 14.5f)
+            body(c, "${Solana.formatSol(fee)} SOL", PRIMARY, 18f)
+            if (quote.optBoolean("createAta")) {
+                body(c, trf("sol_ata_note", Solana.formatSol(rent)), SECONDARY, 15f)
+            }
+            if (!usdc) {
+                body(c, tr("total_row"), MUTED, 14.5f)
+                body(c, "${Solana.formatSol(amount + fee)} SOL", PRIMARY, 20f)
+            }
+            val error = errorLabel(col)
+            button(col, tr("send_now"), filled = true) { btn ->
+                busyButton(btn, { executeSolanaSend(quote) }) { outcome ->
+                    if (outcome.optBoolean("ok")) {
+                        solSendResultSig = outcome.optString("signature")
+                        // The cached Solana balances predate this
+                        // send by construction — drop them so Home
+                        // and the account screen refetch.
+                        prefs().edit().remove(wkey("solbal")).apply()
+                        showSolanaSendResult()
+                    } else {
+                        val e = outcome.optString("error")
+                        error.text = when (e) {
+                            "rpc" -> tr("sol_err_rpc")
+                            "rejected" -> tr("sol_err_rejected") +
+                                (outcome.optString("detail").takeIf { it.isNotEmpty() }?.let { ": $it" } ?: "")
+                            else -> solErrorText(e)
+                        }
+                    }
+                }
+            }
+            button(col, tr("back")) { showSolanaSend() }
+        }
+    }
+
+    /** The send chain, synchronous (runs on the busyButton
+     * executor): fresh blockhash, bridge build+sign, submit. */
+    private fun executeSolanaSend(quote: JSONObject): JSONObject {
+        val bhReply = solanaRpcSync(Solana.blockhashRequest())
+        val blockhash = bhReply?.optJSONObject("result")?.optJSONObject("value")
+            ?.optString("blockhash")
+        if (blockhash.isNullOrEmpty()) {
+            return JSONObject().put("ok", false).put("error", "rpc")
+        }
+        val built = if (quote.optBoolean("usdc")) {
+            parse(OrienBridge.nativeSolanaBuildUsdcTx(
+                dir(), quote.optString("to"), quote.optString("amountUnits"), blockhash,
+                quote.optString("destTokenAccount"), quote.optBoolean("createAta")
+            ))
+        } else {
+            parse(OrienBridge.nativeSolanaBuildSolTx(
+                dir(), quote.optString("to"), quote.optString("amountUnits"), blockhash
+            ))
+        }
+        if (!built.optBoolean("ok")) {
+            return JSONObject().put("ok", false).put("error", built.optString("error"))
+        }
+        val sendReply = solanaRpcSync(Solana.sendRequest(built.optString("txBase64")))
+            ?: return JSONObject().put("ok", false).put("error", "rpc")
+        val signature = if (sendReply.isNull("result")) null else sendReply.optString("result")
+        if (signature.isNullOrEmpty()) {
+            val detail = sendReply.optJSONObject("error")?.optString("message") ?: ""
+            return JSONObject().put("ok", false).put("error", "rejected").put("detail", detail)
+        }
+        return JSONObject().put("ok", true).put("signature", signature)
+    }
+
+    private fun showSolanaSendResult() {
+        val quote = solSendQuote
+        val signature = solSendResultSig
+        if (quote == null || signature == null) {
+            showSolana()
+            return
+        }
+        val usdc = quote.optBoolean("usdc")
+        val amount = try { BigInteger(quote.optString("amountUnits")) } catch (_: Exception) { BigInteger.ZERO }
+        show(Screen.SOLANA_SEND_RESULT, secure = false) { col ->
+            title(col, tr("sent_check"))
+            val c = card(col)
+            body(c, trf(
+                "sol_sent_fmt",
+                if (usdc) Solana.formatUsdc(amount) else Solana.formatSol(amount),
+                if (usdc) "USDC" else "SOL",
+                shortAddress(quote.optString("to"))
+            ), PRIMARY, 18f)
+            body(c, tr("sol_signature"), MUTED, 14.5f)
+            body(c, signature, PRIMARY, 13.5f)
+            button(col, tr("copy"), filled = false) {
+                copyText("Solana signature", signature)
+                toast(tr("copied"))
+            }
+            button(col, tr("back"), filled = true) { showSolana() }
         }
     }
 

@@ -168,4 +168,43 @@ object OrienBridge {
 
     /** This account's board swaps plus this app's links. */
     external fun nativeBoardMine(dir: String): String
+
+    // ---------------------------------------------------------------
+    // Built-in Solana account (§30, v0.6.0): one linked account per
+    // wallet directory, with its OWN BIP39 phrase (24 words, real
+    // checksum; SLIP-0010 m/44'/501'/0'/0') — a different scheme
+    // from the Orien phrase, never derived from it. The bridge
+    // holds the phrase and the key; Kotlin owns the Solana
+    // JSON-RPC (balances, blockhash, send) and hands the bridge
+    // the public inputs of a send. Error replies carry stable
+    // CODES ("invalid_phrase", "bad_checksum", "already_linked",
+    // "not_linked", "bad_address", "bad_blockhash", "bad_amount")
+    // that MainActivity maps through the string tables.
+    // ---------------------------------------------------------------
+
+    /** {"ok":true,"linked":bool,"address"?} for this wallet. */
+    external fun nativeSolanaStatus(dir: String): String
+
+    /** Create the linked account; reply carries "phrase" (once,
+     * for the FLAG_SECURE screen) + "address". */
+    external fun nativeSolanaCreate(dir: String): String
+
+    /** Restore the linked account from its 12/24-word phrase. */
+    external fun nativeSolanaRestore(dir: String, phrase: String): String
+
+    /** The linked account's phrase, for the FLAG_SECURE screen. */
+    external fun nativeSolanaPhrase(dir: String): String
+
+    /** The USDC associated token account of any owner address. */
+    external fun nativeSolanaUsdcAta(owner: String): String
+
+    /** Build + sign a SOL transfer; reply carries "txBase64". */
+    external fun nativeSolanaBuildSolTx(dir: String, to: String, lamports: String, blockhash: String): String
+
+    /** Build + sign a USDC transfer (optionally creating the
+     * recipient's token account); reply carries "txBase64". */
+    external fun nativeSolanaBuildUsdcTx(
+        dir: String, to: String, micro: String, blockhash: String,
+        destTokenAccount: String, createAta: Boolean
+    ): String
 }

@@ -43,6 +43,17 @@ package id.wiie.orienwallet
  *
  * v0.5.6 (§27): LANGUAGE joins the graph — the Settings
  * language picker, a Settings child like THEME.
+ *
+ * v0.6.0 (§30): the built-in Solana account adds SOLANA (the
+ * account screen, a Home child like the other former tab roots),
+ * its create flow (SOLANA_PHRASE → SOLANA_CONFIRM, mirroring the
+ * Orien pair), SOLANA_RESTORE, SOLANA_RECEIVE, the send chain
+ * (SOLANA_SEND → SOLANA_SEND_CONFIRM → SOLANA_SEND_RESULT) and
+ * SOLANA_VIEW_PHRASE — the create/restore family returns to
+ * SOLANA, not to FIRST_RUN/WALLETS: linking is a per-wallet act
+ * done from the account screen, never onboarding. PIN is the
+ * Settings child for the app PIN; LOCK is the PIN pad — a root
+ * (Back leaves the app from the pad, never slips past it).
  */
 enum class Screen {
     FIRST_RUN, SHOW_PHRASE, CONFIRM_PHRASE, RESTORE, MIGRATION, DELETE_CONFIRM,
@@ -50,7 +61,10 @@ enum class Screen {
     ADDRESS_BOOK, ADDRESS_EDIT, SETTINGS, VIEW_PHRASE,
     SWAP, SWAP_DETAIL, SWAP_POST_SELL, SWAP_POST_BUY, SWAP_TAKE,
     SWAP_MANUAL_SELL, SWAP_MANUAL_BUY, BOARD_SIGNIN, MARKET,
-    WALLETS, WALLET_EDIT, WALLET_REMOVE, BROWSER, CURRENCY, QR, THEME, LANGUAGE
+    WALLETS, WALLET_EDIT, WALLET_REMOVE, BROWSER, CURRENCY, QR, THEME, LANGUAGE,
+    SOLANA, SOLANA_PHRASE, SOLANA_CONFIRM, SOLANA_RESTORE, SOLANA_RECEIVE,
+    SOLANA_SEND, SOLANA_SEND_CONFIRM, SOLANA_SEND_RESULT, SOLANA_VIEW_PHRASE,
+    PIN, LOCK
 }
 
 object NavGraph {
@@ -72,7 +86,9 @@ object NavGraph {
     ): Screen? =
         when (screen) {
             // Roots: Back leaves the app from here, and only here.
-            Screen.HOME, Screen.FIRST_RUN, Screen.MIGRATION -> null
+            // LOCK is a root on purpose (§30): Back from the PIN
+            // pad exits — it must never route around the gate.
+            Screen.HOME, Screen.FIRST_RUN, Screen.MIGRATION, Screen.LOCK -> null
             // Create/restore flow: back to the gate that opened it.
             Screen.SHOW_PHRASE, Screen.RESTORE ->
                 if (addingWallet) Screen.WALLETS else Screen.FIRST_RUN
@@ -83,7 +99,15 @@ object NavGraph {
             // straight Home (§23: Home is the only hub now).
             Screen.SEND, Screen.HISTORY, Screen.RECEIVE, Screen.SETTINGS,
             Screen.SWAP, Screen.MARKET, Screen.WALLETS, Screen.BROWSER,
-            Screen.QR -> Screen.HOME
+            Screen.QR, Screen.SOLANA -> Screen.HOME
+            // Solana (§30): the account screen's family.
+            Screen.SOLANA_PHRASE, Screen.SOLANA_RESTORE, Screen.SOLANA_RECEIVE,
+            Screen.SOLANA_SEND, Screen.SOLANA_VIEW_PHRASE,
+            Screen.SOLANA_SEND_RESULT -> Screen.SOLANA
+            Screen.SOLANA_CONFIRM -> Screen.SOLANA_PHRASE
+            Screen.SOLANA_SEND_CONFIRM -> Screen.SOLANA_SEND
+            // The PIN settings screen (§30).
+            Screen.PIN -> Screen.SETTINGS
             // Send flow.
             Screen.SEND_CONFIRM -> Screen.SEND
             Screen.SENDING, Screen.SEND_RESULT, Screen.PENDING -> Screen.HOME

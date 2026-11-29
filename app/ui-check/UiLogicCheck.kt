@@ -9,12 +9,14 @@ import id.wiie.orienwallet.Currencies
 import id.wiie.orienwallet.Currency
 import id.wiie.orienwallet.FeeMath
 import id.wiie.orienwallet.NavGraph
+import id.wiie.orienwallet.PinLock
 import id.wiie.orienwallet.PullPhase
 import id.wiie.orienwallet.PullTracker
 import id.wiie.orienwallet.QrPixels
 import id.wiie.orienwallet.Recents
 import id.wiie.orienwallet.Lang
 import id.wiie.orienwallet.Screen
+import id.wiie.orienwallet.Solana
 import id.wiie.orienwallet.Strings
 import id.wiie.orienwallet.SwapMath
 import id.wiie.orienwallet.Themes
@@ -69,6 +71,8 @@ fun main() {
     languageChecks()
     chooserChecks()
     refreshChecks()
+    solanaChecks()
+    pinChecks()
     println("ALL CHECKS PASSED")
 }
 
@@ -983,4 +987,163 @@ private fun refreshChecks() {
     check(!RefreshGate.sendInvalidates(w1, null)) { "no sender, nothing invalidated" }
 
     println("RefreshGate checks PASSED (per-address dedupe + reply guard + honest status + send invalidation)")
+}
+
+/** §30 (v0.6.0): the Solana pure logic — strict amount parsing
+ * and formatting, base58 address validity, the send rules
+ * (amount+fee, the ATA-rent fee rule) and the JSON-RPC request
+ * bodies, byte-for-byte the shapes the §30 mainnet reads ran. */
+private fun solanaChecks() {
+    val testAddress = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
+
+    // Constants the whole feature agrees on.
+    check(Solana.USDC_MINT == "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC mint")
+    check(Solana.FEE_LAMPORTS == BigInteger("5000"), "network fee is 5000 lamports")
+    check(Solana.ATA_RENT_LAMPORTS == BigInteger("2039280"), "ATA rent is 2039280 lamports")
+
+    // Amount parsing: strict decimals, per-asset precision.
+    check(Solana.parseSol("1.5") == BigInteger("1500000000"), "parseSol(1.5)")
+    check(Solana.parseSol("0.000000001") == BigInteger.ONE, "parseSol(one lamport)")
+    check(Solana.parseSol("1.0000000001") == null, "parseSol rejects 10 fractional digits")
+    check(Solana.parseSol("-1") == null, "parseSol rejects a sign")
+    check(Solana.parseSol("+1") == null, "parseSol rejects a plus")
+    check(Solana.parseSol("1,5") == null, "parseSol rejects a comma")
+    check(Solana.parseSol("1e3") == null, "parseSol rejects an exponent")
+    check(Solana.parseSol("") == null, "parseSol rejects empty")
+    check(Solana.parseSol(".") == null, "parseSol rejects a bare dot")
+    check(Solana.parseSol(".5") == BigInteger("500000000"), "parseSol(.5)")
+    check(Solana.parseSol("5.") == BigInteger("5000000000"), "parseSol(5.)")
+    check(Solana.parseUsdc("2.25") == BigInteger("2250000"), "parseUsdc(2.25)")
+    check(Solana.parseUsdc("0.000001") == BigInteger.ONE, "parseUsdc(one micro)")
+    check(Solana.parseUsdc("0.0000001") == null, "parseUsdc rejects 7 fractional digits")
+
+    // Formatting: trimmed, and a round trip through the parser.
+    check(Solana.formatSol(BigInteger("1500000000")) == "1.5", "formatSol(1.5 SOL)")
+    check(Solana.formatSol(BigInteger.ONE) == "0.000000001", "formatSol(one lamport)")
+    check(Solana.formatSol(BigInteger.ZERO) == "0", "formatSol(0)")
+    check(Solana.formatSol(BigInteger("2039280")) == "0.00203928", "formatSol(ATA rent)")
+    check(Solana.formatUsdc(BigInteger("2250000")) == "2.25", "formatUsdc(2.25)")
+    check(Solana.formatUsdc(BigInteger("1000000")) == "1", "formatUsdc(1)")
+    for (text in listOf("0.1", "1", "12.345678", "0.000001", "999999.999999")) {
+        check(Solana.formatUsdc(Solana.parseUsdc(text)!!) == text, "USDC round trip $text")
+    }
+    for (text in listOf("0.1", "1", "3.141592653", "0.000000001")) {
+        check(Solana.formatSol(Solana.parseSol(text)!!) == text, "SOL round trip $text")
+    }
+
+    // Addresses: base58 for exactly 32 bytes.
+    check(Solana.isValidAddress(Solana.USDC_MINT), "the USDC mint is a valid address")
+    check(Solana.isValidAddress(testAddress), "the reference-derived address is valid")
+    check(Solana.isValidAddress("11111111111111111111111111111111"), "the System Program is valid")
+    check(!Solana.isValidAddress(""), "empty is not an address")
+    check(!Solana.isValidAddress("garbage!!"), "non-alphabet is not an address")
+    check(!Solana.isValidAddress("1111"), "too short is not an address")
+    check(!Solana.isValidAddress("$testAddress="), "padding is not base58")
+    check(Solana.base58Decode("1")!!.contentEquals(byteArrayOf(0)), "base58 '1' is one zero byte")
+    check(Solana.base58Decode("0") == null, "'0' is not in the alphabet")
+
+    // SOL send rules: amount + fee must fit the balance.
+    val rich = BigInteger("1000000")
+    check(Solana.checkSolSend(rich, testAddress, BigInteger("995000")) == Solana.SendCheck.OK,
+        "SOL send at exactly balance-fee is OK")
+    check(Solana.checkSolSend(rich, testAddress, BigInteger("995001")) == Solana.SendCheck.INSUFFICIENT_SOL,
+        "SOL send one lamport over is INSUFFICIENT_SOL")
+    check(Solana.checkSolSend(rich, testAddress, BigInteger.ZERO) == Solana.SendCheck.BAD_AMOUNT,
+        "SOL send of zero is BAD_AMOUNT")
+    check(Solana.checkSolSend(rich, "nope", BigInteger("1")) == Solana.SendCheck.BAD_ADDRESS,
+        "SOL send to garbage is BAD_ADDRESS")
+
+    // USDC send rules: amount from USDC, fee (+ ATA rent) from SOL.
+    val usdc = BigInteger("1000000")
+    check(Solana.checkUsdcSend(usdc, Solana.FEE_LAMPORTS, testAddress, usdc, false) == Solana.SendCheck.OK,
+        "USDC send with exactly the fee in SOL is OK")
+    check(Solana.checkUsdcSend(usdc, Solana.FEE_LAMPORTS, testAddress, usdc, true) == Solana.SendCheck.INSUFFICIENT_FEE,
+        "USDC send creating an ATA without the rent is INSUFFICIENT_FEE")
+    check(Solana.checkUsdcSend(usdc, Solana.FEE_LAMPORTS + Solana.ATA_RENT_LAMPORTS, testAddress, usdc, true) == Solana.SendCheck.OK,
+        "USDC send with fee+rent in SOL is OK")
+    check(Solana.checkUsdcSend(usdc, rich, testAddress, usdc + BigInteger.ONE, false) == Solana.SendCheck.INSUFFICIENT_USDC,
+        "USDC send over the USDC balance is INSUFFICIENT_USDC")
+    check(Solana.checkUsdcSend(usdc, rich, testAddress, BigInteger.ZERO, false) == Solana.SendCheck.BAD_AMOUNT,
+        "USDC send of zero is BAD_AMOUNT")
+    check(Solana.checkUsdcSend(usdc, rich, "nope", BigInteger.ONE, false) == Solana.SendCheck.BAD_ADDRESS,
+        "USDC send to garbage is BAD_ADDRESS")
+
+    // The wire shapes, byte-for-byte.
+    check(Solana.balanceRequest("X") ==
+        """{"jsonrpc":"2.0","id":1,"method":"getBalance","params":["X"]}""",
+        "getBalance body")
+    check(Solana.tokenAccountsRequest("X") ==
+        """{"jsonrpc":"2.0","id":1,"method":"getTokenAccountsByOwner","params":["X",{"mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"},{"encoding":"jsonParsed"}]}""",
+        "getTokenAccountsByOwner body")
+    check(Solana.blockhashRequest() ==
+        """{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash","params":[{"commitment":"finalized"}]}""",
+        "getLatestBlockhash body")
+    check(Solana.sendRequest("QUJD") ==
+        """{"jsonrpc":"2.0","id":1,"method":"sendTransaction","params":["QUJD",{"encoding":"base64","maxRetries":3}]}""",
+        "sendTransaction body")
+
+    println("Solana checks PASSED (amounts + addresses + send rules + RPC shapes)")
+}
+
+/** §30 (v0.6.0): the app PIN's pure logic — format, the pinned
+ * iterated-SHA-256 vector (computed independently in Python:
+ * PIN 1357, salt 00112233445566778899aabbccddeeff, 20,000
+ * iterations), record round trip, corrupt-record behaviour,
+ * the delay ladder and the lock decision. */
+private fun pinChecks() {
+    fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+    val salt = byteArrayOf(
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+        0x88.toByte(), 0x99.toByte(), 0xaa.toByte(), 0xbb.toByte(),
+        0xcc.toByte(), 0xdd.toByte(), 0xee.toByte(), 0xff.toByte()
+    )
+
+    // Format: 4–6 digits, nothing else.
+    check(PinLock.isValidFormat("1357"), "4 digits is a PIN")
+    check(PinLock.isValidFormat("123456"), "6 digits is a PIN")
+    check(!PinLock.isValidFormat("123"), "3 digits is not a PIN")
+    check(!PinLock.isValidFormat("1234567"), "7 digits is not a PIN")
+    check(!PinLock.isValidFormat("12a4"), "letters are not a PIN")
+    check(!PinLock.isValidFormat(""), "empty is not a PIN")
+
+    // The pinned cross-implementation vector.
+    check(hex(PinLock.hash("1357", salt, PinLock.ITERATIONS)) ==
+        "26326ad441a7c39095b976e3bf61864f1ae1b7d3e33e72d6e210e983de36e84a",
+        "the iterated hash matches the independent Python vector")
+
+    // Record round trip.
+    val record = PinLock.newRecord("1357", salt)
+    check(record == "v1:20000:00112233445566778899aabbccddeeff:" +
+        "26326ad441a7c39095b976e3bf61864f1ae1b7d3e33e72d6e210e983de36e84a",
+        "the record is the pinned vector in storage form")
+    check(PinLock.hasPin(record), "a fresh record is a PIN")
+    check(PinLock.verify("1357", record), "the right PIN verifies")
+    check(!PinLock.verify("1358", record), "a wrong PIN does not verify")
+    check(!PinLock.verify("135", record), "a short PIN does not verify")
+    check(!PinLock.verify("01357", record), "a different PIN does not verify")
+
+    // Corrupt or absent records mean NO PIN — never a forever lockout.
+    check(!PinLock.hasPin(null), "no record, no PIN")
+    check(!PinLock.hasPin(""), "blank record, no PIN")
+    check(!PinLock.hasPin("garbage"), "garbage record, no PIN")
+    check(!PinLock.hasPin("v2:20000:0011:0022"), "unknown version, no PIN")
+    check(!PinLock.hasPin("v1:0:0011:0022"), "zero iterations, no PIN")
+    check(!PinLock.hasPin("v1:20000:zz:0022"), "non-hex salt, no PIN")
+    check(!PinLock.verify("1357", null), "no record verifies nothing")
+    check(!PinLock.verify("1357", "garbage"), "a corrupt record verifies nothing")
+
+    // The delay ladder: nothing before 5 failures, then 5 s
+    // doubling, capped at 60 s.
+    val ladder = listOf(0 to 0L, 1 to 0L, 4 to 0L, 5 to 5L, 6 to 10L, 7 to 20L, 8 to 40L, 9 to 60L, 10 to 60L, 100 to 60L)
+    for ((fails, expected) in ladder) {
+        check(PinLock.delaySeconds(fails) == expected, "delay after $fails failures is $expected s")
+    }
+
+    // The lock decision.
+    check(PinLock.shouldLock(pinSet = true, backgrounded = true), "PIN + backgrounded locks")
+    check(!PinLock.shouldLock(pinSet = true, backgrounded = false), "PIN + foreground does not lock")
+    check(!PinLock.shouldLock(pinSet = false, backgrounded = true), "no PIN never locks")
+    check(!PinLock.shouldLock(pinSet = false, backgrounded = false), "no PIN, foreground, no lock")
+
+    println("PIN checks PASSED (format + pinned hash vector + records + delay ladder + lock decision)")
 }

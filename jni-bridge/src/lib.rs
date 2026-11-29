@@ -84,6 +84,11 @@ fn install_panic_hook() {
 /// stays byte-for-byte the code v0.3.x shipped.
 mod swaps;
 
+/// Built-in Solana account (§30): BIP39 phrase, SLIP-0010 key,
+/// transaction building — its own module like the swaps, so the
+/// frozen payment path stays untouched.
+mod solana;
+
 mod core {
     use super::pinned_genesis;
     use orien_ledger::{AccountId, Genesis, Kind, Signature, SignedOrder, Signer};

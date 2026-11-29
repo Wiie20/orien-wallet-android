@@ -740,7 +740,11 @@ name = "orien-bridge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64ct",
+ "bs58",
+ "curve25519-dalek",
  "ed25519-dalek",
+ "getrandom 0.2.17",
  "jni",
  "orien-crypto",
  "orien-ledger",
@@ -748,6 +752,7 @@ dependencies = [
  "orien-swap",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
  "zeroize",
 ]
