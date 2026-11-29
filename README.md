@@ -1,7 +1,7 @@
 # Orien Wallet for Android (Unofficial)
 
-> ## ⚠️ NOT OFFICIAL
-> **This is NOT an official Orien wallet.** It is an unofficial, community-made project, built independently by a community member. It is **not** created, endorsed, sponsored, or approved by Gnosys Labs or the Orien project, and it is not distributed through any official Orien channel.
+> ## ⚠️ UNOFFICIAL
+> **This is an unofficial Orien wallet.** It is an unofficial, community-made project, built independently by a community member. It is **not** created, endorsed, sponsored, or approved by Gnosys Labs or the Orien project, and it is not distributed through any official Orien channel.
 >
 > The only official Orien wallet is the one published by the Orien team at [orien.network](https://orien.network) (desktop and iOS). If you did not get this app from this GitHub repository, do not trust it.
 >
