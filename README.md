@@ -1,5 +1,12 @@
 # Orien Wallet for Android (Unofficial)
 
+> ## ⚠️ NOT OFFICIAL
+> **This is NOT an official Orien wallet.** It is an unofficial, community-made project, built independently by a community member. It is **not** created, endorsed, sponsored, or approved by Gnosys Labs or the Orien project, and it is not distributed through any official Orien channel.
+>
+> The only official Orien wallet is the one published by the Orien team at [orien.network](https://orien.network) (desktop and iOS). If you did not get this app from this GitHub repository, do not trust it.
+>
+> Use at your own risk — see the [Security](#security) section, including the honest warnings, before storing any ORN in it.
+
 An unofficial Android wallet for **Orien (ORN)** — the blockless, hash-based-signature Layer-1 from Gnosys Labs ([orien.network](https://orien.network)). Orien ships an official wallet for desktop and iOS only; this project brings the same protocol to Android.
 
 The wallet is a native Kotlin app whose cryptography and networking come from the **official Orien Rust library** (`orien-net`), called through a small JNI bridge (`jni-bridge/`). Address derivation and signing are byte-for-byte the official implementation — no re-implemented crypto.
