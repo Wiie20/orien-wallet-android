@@ -28,11 +28,17 @@ The wallet is a native Kotlin app whose cryptography and networking come from th
 
 ## Download
 
-Grab the APK from **[Releases](../../releases)**. Current release: **v0.6.1**.
+Grab the APK from **[Releases](../../releases)**. Current release: **v0.6.3**.
+
+What's new in v0.6.3:
+
+- **PIN is back** — reference-style dark screens, exactly 4 digits, in your chosen app language. It locks the app screen only; wallet files are not encrypted.
+- **Settings no longer has a Wallets row** (the Wallets screen still opens from the wallet pill on Home).
+- Also includes everything from v0.6.2 (which was never released here): Address book removed; Receive shows your address QR with a Scan button; Back buttons removed on every screen (phone back button only); Home content sits slightly higher.
 
 Verify what you downloaded:
 
-- SHA-256 of `orien-wallet-release-v061.apk`: `e57d175f5027c96b36885f9d1fd8aabbb6deaa35147836265404a2a0e8acf500`
+- SHA-256 of `orien-wallet-release-v063.apk`: `a0d2f759830d114ef06945a1c57facbef1abd14fe59315ef95b5bf8593037ba6`
 - Signing certificate SHA-256 (must match on every release, so updates install in place):
   `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
 

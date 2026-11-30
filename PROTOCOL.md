@@ -3008,3 +3008,255 @@ Solana address truncation.
   service restart mid-run (no output produced); the rerun ran
   clean. No device testing — the owner's phone is the real
   test, as with every release. Not uploaded, not published.
+
+## §32 — v0.6.2 (versionCode 20): the PIN and the address book are REMOVED on the owner's reversal; Receive gains its QR + Scan; every in-app Back button goes; Home rides a little higher (owner's orders 30 Nov 08:46–08:57 WIB)
+
+This release is mostly a REMOVAL release. The owner's orders
+came in two waves on the morning of 30 Nov 2026. First
+(08:46–08:48 WIB): restyle the §30 PIN pad to a reference dark
+lock screen, make the PIN exactly 4 digits (legacy 5/6-digit
+records still unlockable), all PIN text following the selected
+language. Then the REVERSAL (08:50 WIB, from a screenshot of the
+v0.6.1 Settings screen): "Address book ilangin, pin ilangin" —
+remove both features entirely. The restyle and the 4-digit
+change are CANCELLED and were never shipped: that work had not
+passed the mapping stage, so no restyle code ever landed in the
+tree. Two further orders followed from screenshots: Receive
+gets QR + Scan (08:51–08:52 WIB) and every in-app Back button
+goes (08:52 WIB); finally (08:57 WIB) Home's main column shifts
+up slightly. The five changes:
+
+### 1. The PIN feature is removed entirely
+
+The app returns to the §17 posture: NO LOCK — the wallet opens
+straight to Home, exactly as it did before v0.6.0. Gone: the
+lock screen at cold start and on background/screen-off return
+(the onStop override and the whole `expectingInternalReturn`
+machinery existed only for the gate), the Settings PIN row,
+the set/change/remove flows, `PinLock.kt` itself, and the
+harness PIN suite. The stored record does not survive the
+upgrade: on its first start, v0.6.2 removes the `pinRecord`,
+`pinFails` and `pinFailAt` preference keys, so nothing of the
+gate can ever fire again. (The PIN never encrypted anything —
+§17's warning stands unchanged: the wallet file holds its keys
+unsealed in the app's private storage, as the owner chose.)
+All 22 `pin_*` string keys are removed from all 16 tables.
+
+### 2. The address book is removed entirely
+
+Gone: the Settings row, the book and edit screens, the Send
+screen's picker button (Paste and Scan QR remain, side by
+side), the post-send "save this address?" offer, and the
+book-name labelling in History and in Send's Recents list
+(counterparties show as shortened addresses again). Stored
+entries are wiped with the feature: the first v0.6.2 start
+deletes `address-book.json`. Manual address entry is exactly
+as it was before the book existed. All 14 book string keys are
+removed from all 16 tables (466 → 430 keys per table).
+
+### 3. Receive gains the wallet's own QR + a Scan button
+
+On the owner's order ("Masukin qr+scan disini. Ukuran qr jangan
+terlalu gede" — the QR takes the removed address book's place
+as the way an address changes hands): the Receive card now
+shows a QR of the active wallet's own Orien address at a modest
+172dp, on the Solana receive screen's exact pattern (white
+tile, `QrPixels` generation off the UI thread, the preparing /
+anyone-can-scan / unavailable notes). The address text, Copy
+and Share are unchanged. A Scan button under the card opens the
+existing camera scanner (`scanQr()` / ScanActivity — CAMERA was
+already in the manifest): a valid Orien address
+(`FeeMath.canonicalAddress`, the same check the QR screen uses)
+routes to Send with the recipient prefilled; anything else is
+rejected with the existing `qr_not_orien` line and the Receive
+screen stays up. No new strings, no new permissions, no new
+dependencies.
+
+### 4. Every in-app Back button is removed
+
+The §31 Wallets order, generalized by the owner ("Back
+ilangin"): all 31 `tr("back")` button sites are gone — every
+screen's bottom Back button, including History's fixed-layout
+bottom bar. Navigation relies on the system Back
+button/gesture, whose NavGraph routing is unchanged and is now
+the only back navigation there is. NavGraph itself drops the
+four removed screens (PIN, LOCK, ADDRESS_BOOK, ADDRESS_EDIT —
+46 → 42 screens) and the address book's `bookPicker` parent
+flag; every remaining parent chain still terminates at a root,
+as the harness proves.
+
+### 5. Home's main column rides ~13dp higher
+
+On the owner's order ("Dari built for the Quantum age sampe
+browser bawah naikin sedikit posisinya"): the vertical space
+above the "Built for the Quantum Age" tagline shrinks — the top
+flex spacer's weight drops 0.25 → 0.10 and the tagline's own
+top padding drops 10dp → 4dp, ≈13dp less top spacing on a
+typical screen — so the whole column (tagline → balance →
+Receive/Send/Swap → Activity/QR price card → assets → swap
+offers → Browser card) sits slightly higher. The header (wallet
+pill + "Up to date" status line) does not move, and no spacing
+between the column's elements changes.
+
+### Verification
+
+- JVM harness: ALL CHECKS PASSED — FeeMath, USD, NavGraph
+  (42 screens), PullTracker, Recents, Wallets, Currencies,
+  SwapMath, QrPixels, Price ladder, Theme (10 palettes),
+  Language (16 tables of 430 keys), Chooser, RefreshGate,
+  Solana. (The PIN suite left with the feature.)
+- Release build: BUILD SUCCESSFUL;
+  `orien-wallet-release-v062.apk`, 6,388,863 bytes,
+  SHA-256
+  4d2312b009d04b6b7cad849e1647e63e6c7c680f4137a521551f5c5d05c02fa7.
+- Secret scan (`secret-scan-v062.py`, the §21.4 method with
+  the §30 Solana vectors: 927 patterns over the raw APK and
+  each of its 33 zip entries): **0 hits**.
+- Certificate: apksigner signer SHA-256
+  `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
+  — the standing release certificate, unchanged, so v0.6.2
+  updates v0.6.1 in place.
+- Permissions (aapt badging): INTERNET + CAMERA only —
+  unchanged. versionCode 20 / versionName "0.6.2"
+  (aapt-verified).
+- No device testing — the owner's phone is the real test, as
+  with every release. Not uploaded, not published.
+
+## §33 — v0.6.3 (versionCode 21): the PIN RETURNS — exactly 4 digits, reference-styled — and Settings loses its Wallets row (owner's orders 30 Nov 09:16–09:18 WIB)
+
+The same morning §32 shipped, the owner reversed its PIN
+half. Shown the v0.6.2 Settings screen, he asked where the PIN
+setting had gone; reminded it was his own "pin ilangin" order,
+he chose from the options card: "Balikin PIN-nya: gaya
+referensi kemarin, 4 angka, bahasa ngikutin pilihan user" —
+bring the PIN back, in the style of the reference screenshot
+he had sent at 08:46 WIB (before the removal order cancelled
+that restyle), exactly 4 digits, all text following the
+selected language. A second order followed two minutes later:
+remove the "Wallets" row at the top of Settings — only the
+row. The address book does NOT come back, and every other §32
+change stands.
+
+### 1. The PIN is restored, exactly 4 digits
+
+`PinLock.kt`, the lock gate's lifecycle (cold start in
+onCreate before any wallet content; the onStop override that
+arms the gate and swaps in the pad immediately; the onResume
+check; the `expectingInternalReturn` exemptions for the
+scanner, file chooser/camera and share sheets), the Settings
+PIN row, and the set / change / remove flows all return,
+rebuilt on the §30 code — with ONE rule change: a PIN is
+EXACTLY 4 digits (`PinLock.PIN_LENGTH = 4`;
+`isValidFormat` accepts four digits and nothing else). The
+§30 4–6 range is gone: set, confirm and unlock all work on
+four digits, entry completes at the 4th digit (see the pad
+below), and a 5th digit cannot be entered — the pad's buffer
+caps at four and the submit has already fired; at the logic
+layer a 5-digit candidate never verifies.
+
+Legacy records: none can exist on an upgrading install —
+v0.6.2 cleared every stored record on its first start (§32),
+and the owner's phone never had a PIN set. A hypothetical
+5/6-digit record carried past v0.6.2 could no longer verify
+(the format guard rejects it before the hash compare); its
+recovery is the one the honest line has always stated —
+clear the app data and restore from the phrases. The PIN
+encrypts nothing, so nothing else is lost.
+
+### 2. The reference style
+
+All three PIN pads (unlock, set, confirm — and the Settings →
+PIN screen that hosts them) share one fixed style, modelled
+on the owner's reference screenshot and independent of the
+selected theme:
+
+- Full-screen very dark navy (`#0B1622`), an opaque
+  FLAG_SECURE surface built by a dedicated root
+  (`showPinRoot`) — while the lock pad is up it is the ONLY
+  content, exactly as §30 required.
+- Centered in the upper-middle: a bold white title over a
+  smaller muted subtitle — `pin_enter` / `pin_locked_body` on
+  the lock screen, `pin_title` over the stage line
+  (`pin_enter_new` / `pin_confirm_new` / `pin_enter_current`)
+  in the flow, `pin_title` over `pin_body_on` / `pin_body_off`
+  on the menu stage.
+- Exactly four small circular dots: white-filled as digits
+  are entered, dim navy with a muted ring when empty.
+- The keypad occupies the lower half: 1–9 in a 3×3 grid, 0
+  centered in the last row, a visually quiet ⌫ at the
+  bottom-right. Digits are large (30sp) plain white numerals —
+  no circles, boxes or button backgrounds — with generous
+  spacing and a subtle pressed highlight. There is no submit
+  key and no boxed input; the menu stage's buttons and the
+  flow's Cancel wear the same fixed navy style.
+- No in-app Back button (§32 stands): the system Back cancels
+  set/confirm via NavGraph (PIN → SETTINGS) and exits from
+  the lock pad (LOCK is a root again, as §30 had it).
+
+### 3. Language
+
+All 22 `pin_*` keys are restored in all 16 tables (430 → 452
+keys per table), recovered from the v0.6.1 texts. The two
+keys that mentioned the old length were rewritten to say 4
+digits in every language (`pin_enter_new`: "Enter a new PIN
+(4 digits)"; `pin_format`: "A PIN is 4 digits." — and their
+15 counterparts). Nothing on the PIN screens is hardcoded in
+any language: every title, subtitle, hint and error comes
+from the tables in the user's selected language, and the
+Language + PIN harness suites prove the restored set in each
+language's own table.
+
+### 4. Security model — §30's, unchanged
+
+The record is the same iterated salted SHA-256 in prefs
+(`v1:<iterations>:<salt hex>:<hash hex>`, 20,000 iterations,
+constant-time compare; a corrupt record parses as NO PIN).
+Triggers are §30's: cold start, and every foreground return
+after background/screen-off. FLAG_SECURE on all PIN screens.
+After 5 consecutive failures an escalating delay applies
+(5 s, doubling, capped at 60 s), persisted across restarts.
+And the model is still a UI GATE ONLY: the PIN does not
+encrypt, seal or key any wallet file — storage stays the
+§17 no-lock form, and the menu stage carries the honest
+localized line (`pin_honest`) saying exactly that, before
+any PIN exists.
+
+### 5. Settings loses its Wallets row
+
+On the owner's order (09:18 WIB): the "Wallets" button at
+the top of Settings is gone; the list now starts with
+Currency, then Theme, Language, the restored PIN row, the
+about card and Remove this wallet, in their previous order,
+with no orphan gap. ONLY the row went: the Wallets screen
+itself, wallet switching / creation / restore, and its
+access from Home's header wallet pill are exactly as they
+were.
+
+### Verification
+
+- JVM harness: ALL CHECKS PASSED — FeeMath, USD, NavGraph
+  (44 screens: LOCK a root again, PIN → SETTINGS, every chain
+  terminating), PullTracker, Recents, Wallets, Currencies,
+  SwapMath, QrPixels, Price ladder, Theme (10 palettes),
+  Language (16 tables of 452 keys), Chooser, RefreshGate,
+  Solana, PIN (exactly-4 format incl. the no-5th-digit rule,
+  the pinned §30 hash vector, the set/confirm/unlock record
+  round trip, wrong-PIN rejection, corrupt records, the
+  delay ladder, the lock decision, and the 22 restored keys
+  proven in all 16 tables with no 4–6 copy left).
+- Release build: BUILD SUCCESSFUL;
+  `orien-wallet-release-v063.apk`, 6,405,247 bytes,
+  SHA-256
+  a0d2f759830d114ef06945a1c57facbef1abd14fe59315ef95b5bf8593037ba6.
+- Secret scan (`secret-scan-v063.py`, the §21.4 method with
+  the §30 Solana vectors: 927 patterns over the raw APK and
+  each of its 33 zip entries): **0 hits**.
+- Certificate: apksigner signer SHA-256
+  `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
+  — the standing release certificate, unchanged, so v0.6.3
+  updates v0.6.2 in place.
+- Permissions (aapt badging): INTERNET + CAMERA only —
+  unchanged. versionCode 21 / versionName "0.6.3"
+  (aapt-verified).
+- No device testing — the owner's phone is the real test, as
+  with every release. Not uploaded, not published.

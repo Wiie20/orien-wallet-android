@@ -51,14 +51,26 @@ package id.wiie.orienwallet
  * (SOLANA_SEND → SOLANA_SEND_CONFIRM → SOLANA_SEND_RESULT) and
  * SOLANA_VIEW_PHRASE — the create/restore family returns to
  * SOLANA, not to FIRST_RUN/WALLETS: linking is a per-wallet act
- * done from the account screen, never onboarding. PIN is the
- * Settings child for the app PIN; LOCK is the PIN pad — a root
- * (Back leaves the app from the pad, never slips past it).
+ * done from the account screen, never onboarding.
+ *
+ * v0.6.2 (§32): PIN and LOCK leave the graph with the PIN
+ * feature (owner reversal — the app is no-lock again), and
+ * ADDRESS_BOOK / ADDRESS_EDIT leave with the address book.
+ * [parent] loses the bookPicker flag with them. The graph
+ * itself — system Back routing — is otherwise unchanged; the
+ * in-app Back BUTTONS are gone app-wide in the same release,
+ * so this graph is now the only back navigation there is.
+ *
+ * v0.6.3 (§33): the owner reverses the reversal — PIN and LOCK
+ * return to the graph exactly as §30 had them: LOCK is a root
+ * (Back leaves the app from the pad, never routes around the
+ * gate) and PIN is the Settings child for the app PIN. The
+ * address book does NOT return.
  */
 enum class Screen {
     FIRST_RUN, SHOW_PHRASE, CONFIRM_PHRASE, RESTORE, MIGRATION, DELETE_CONFIRM,
     HOME, SEND, SEND_CONFIRM, SENDING, SEND_RESULT, PENDING, HISTORY, RECEIVE,
-    ADDRESS_BOOK, ADDRESS_EDIT, SETTINGS, VIEW_PHRASE,
+    SETTINGS, VIEW_PHRASE,
     SWAP, SWAP_DETAIL, SWAP_POST_SELL, SWAP_POST_BUY, SWAP_TAKE,
     SWAP_MANUAL_SELL, SWAP_MANUAL_BUY, BOARD_SIGNIN, MARKET,
     WALLETS, WALLET_EDIT, WALLET_REMOVE, BROWSER, CURRENCY, QR, THEME, LANGUAGE,
@@ -70,24 +82,22 @@ enum class Screen {
 object NavGraph {
     /**
      * The screen Back lands on from [screen], or null when Back
-     * leaves the app. [bookPicker] is the address book's mode (open
-     * as a Send-recipient picker vs. standalone, from Settings);
-     * [deleteFromMigration] is the delete screen's origin;
-     * [addingWallet] is the create/restore flow's life (adding to
-     * an existing list vs. first-run onboarding).
+     * leaves the app. [deleteFromMigration] is the delete
+     * screen's origin; [addingWallet] is the create/restore
+     * flow's life (adding to an existing list vs. first-run
+     * onboarding).
      * Every chain of parents ends at HOME (whose parent is null) in
      * at most a few steps — the JVM check proves termination.
      */
     fun parent(
         screen: Screen,
-        bookPicker: Boolean,
         deleteFromMigration: Boolean,
         addingWallet: Boolean = false
     ): Screen? =
         when (screen) {
             // Roots: Back leaves the app from here, and only here.
-            // LOCK is a root on purpose (§30): Back from the PIN
-            // pad exits — it must never route around the gate.
+            // LOCK is a root on purpose (§30/§33): Back from the
+            // PIN pad exits — it must never route around the gate.
             Screen.HOME, Screen.FIRST_RUN, Screen.MIGRATION, Screen.LOCK -> null
             // Create/restore flow: back to the gate that opened it.
             Screen.SHOW_PHRASE, Screen.RESTORE ->
@@ -106,18 +116,15 @@ object NavGraph {
             Screen.SOLANA_SEND_RESULT -> Screen.SOLANA
             Screen.SOLANA_CONFIRM -> Screen.SOLANA_PHRASE
             Screen.SOLANA_SEND_CONFIRM -> Screen.SOLANA_SEND
-            // The PIN settings screen (§30).
-            Screen.PIN -> Screen.SETTINGS
             // Send flow.
             Screen.SEND_CONFIRM -> Screen.SEND
             Screen.SENDING, Screen.SEND_RESULT, Screen.PENDING -> Screen.HOME
-            // Address book.
-            Screen.ADDRESS_BOOK -> if (bookPicker) Screen.SEND else Screen.HOME
-            Screen.ADDRESS_EDIT -> Screen.ADDRESS_BOOK
             Screen.VIEW_PHRASE -> Screen.WALLETS
             Screen.CURRENCY -> Screen.SETTINGS
             Screen.THEME -> Screen.SETTINGS
             Screen.LANGUAGE -> Screen.SETTINGS
+            // The PIN settings screen (§30, restored §33).
+            Screen.PIN -> Screen.SETTINGS
             // Swap flow.
             Screen.SWAP_DETAIL, Screen.SWAP_POST_SELL, Screen.SWAP_POST_BUY,
             Screen.SWAP_TAKE, Screen.SWAP_MANUAL_SELL, Screen.SWAP_MANUAL_BUY,

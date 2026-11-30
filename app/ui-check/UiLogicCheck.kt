@@ -140,10 +140,9 @@ private fun usdChecks() {
 private fun navChecks() {
     fun parent(
         s: Screen,
-        picker: Boolean = false,
         fromMigration: Boolean = false,
         adding: Boolean = false
-    ) = NavGraph.parent(s, picker, fromMigration, adding)
+    ) = NavGraph.parent(s, fromMigration, adding)
 
     // The owner's rule (§19): only Home and the two startup gates exit.
     check(parent(Screen.HOME) == null, "Back on Home must leave the app")
@@ -163,9 +162,8 @@ private fun navChecks() {
     check(parent(Screen.CURRENCY) == Screen.SETTINGS, "Currency picker -> Settings")
     check(parent(Screen.THEME) == Screen.SETTINGS, "Theme picker (§24) -> Settings")
     check(parent(Screen.LANGUAGE) == Screen.SETTINGS, "Language picker (§27) -> Settings")
-    check(parent(Screen.ADDRESS_EDIT) == Screen.ADDRESS_BOOK, "Address edit -> Address book")
-    check(parent(Screen.ADDRESS_BOOK) == Screen.HOME, "Address book (tab) -> Home")
-    check(parent(Screen.ADDRESS_BOOK, picker = true) == Screen.SEND, "Address book (picker) -> Send")
+    check(parent(Screen.LOCK) == null, "Lock pad (§30/§33) is a root: Back leaves, never routes around the gate")
+    check(parent(Screen.PIN) == Screen.SETTINGS, "PIN settings (§30/§33) -> Settings")
     check(parent(Screen.SWAP) == Screen.HOME, "Swap tab -> Home")
     check(parent(Screen.SWAP_DETAIL) == Screen.SWAP, "Swap detail -> Swap")
     check(parent(Screen.SWAP_POST_SELL) == Screen.SWAP, "Post sell -> Swap")
@@ -195,20 +193,18 @@ private fun navChecks() {
     check(parent(Screen.CONFIRM_PHRASE, adding = true) == Screen.SHOW_PHRASE,
         "Confirm phrase (adding) -> Show phrase")
 
-    // Every chain terminates at a root within a few steps, in both
-    // flag combinations — Back can never loop.
+    // Every chain terminates at a root within a few steps, in
+    // both flag combinations — Back can never loop.
     for (s in Screen.values()) {
-        for (picker in listOf(false, true)) {
-            for (adding in listOf(false, true)) {
-                var cur: Screen? = s
-                var steps = 0
-                while (cur != null && steps <= 6) {
-                    cur = NavGraph.parent(cur, picker, false, adding)
-                    steps++
-                }
-                check(cur == null,
-                    "parent chain from $s (picker=$picker, adding=$adding) must terminate, took $steps steps")
+        for (adding in listOf(false, true)) {
+            var cur: Screen? = s
+            var steps = 0
+            while (cur != null && steps <= 6) {
+                cur = NavGraph.parent(cur, false, adding)
+                steps++
             }
+            check(cur == null,
+                "parent chain from $s (adding=$adding) must terminate, took $steps steps")
         }
     }
 
@@ -1136,11 +1132,13 @@ private fun solanaChecks() {
     println("Solana checks PASSED (amounts + addresses + send rules + RPC shapes)")
 }
 
-/** §30 (v0.6.0): the app PIN's pure logic — format, the pinned
- * iterated-SHA-256 vector (computed independently in Python:
- * PIN 1357, salt 00112233445566778899aabbccddeeff, 20,000
- * iterations), record round trip, corrupt-record behaviour,
- * the delay ladder and the lock decision. */
+/** §30 (v0.6.0), restored §33 (v0.6.3): the app PIN's pure
+ * logic — the EXACTLY-4 format, the pinned iterated-SHA-256
+ * vector (computed independently in Python: PIN 1357, salt
+ * 00112233445566778899aabbccddeeff, 20,000 iterations), the
+ * set/confirm/unlock record round trip, wrong-PIN rejection,
+ * corrupt-record behaviour, the failure delay ladder, the lock
+ * decision, and the restored pin_* key set in all 16 tables. */
 private fun pinChecks() {
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     val salt = byteArrayOf(
@@ -1149,9 +1147,13 @@ private fun pinChecks() {
         0xcc.toByte(), 0xdd.toByte(), 0xee.toByte(), 0xff.toByte()
     )
 
-    // Format: 4–6 digits, nothing else.
+    // Format: exactly 4 digits, nothing else (§33 — the §30
+    // 4–6 range is gone, so a 5th digit has no PIN to make: the
+    // pad completes at four, and the logic rejects five).
+    check(PinLock.PIN_LENGTH == 4, "the PIN length is 4")
     check(PinLock.isValidFormat("1357"), "4 digits is a PIN")
-    check(PinLock.isValidFormat("123456"), "6 digits is a PIN")
+    check(!PinLock.isValidFormat("12345"), "5 digits is not a PIN (no 5th digit)")
+    check(!PinLock.isValidFormat("123456"), "6 digits is not a PIN anymore")
     check(!PinLock.isValidFormat("123"), "3 digits is not a PIN")
     check(!PinLock.isValidFormat("1234567"), "7 digits is not a PIN")
     check(!PinLock.isValidFormat("12a4"), "letters are not a PIN")
@@ -1162,16 +1164,20 @@ private fun pinChecks() {
         "26326ad441a7c39095b976e3bf61864f1ae1b7d3e33e72d6e210e983de36e84a",
         "the iterated hash matches the independent Python vector")
 
-    // Record round trip.
+    // Set → confirm → unlock round trip: a record written for a
+    // PIN verifies that same PIN (the confirm step's equality is
+    // the pad comparing two entries; the record is what lands),
+    // and rejects everything else.
     val record = PinLock.newRecord("1357", salt)
     check(record == "v1:20000:00112233445566778899aabbccddeeff:" +
         "26326ad441a7c39095b976e3bf61864f1ae1b7d3e33e72d6e210e983de36e84a",
         "the record is the pinned vector in storage form")
     check(PinLock.hasPin(record), "a fresh record is a PIN")
-    check(PinLock.verify("1357", record), "the right PIN verifies")
-    check(!PinLock.verify("1358", record), "a wrong PIN does not verify")
-    check(!PinLock.verify("135", record), "a short PIN does not verify")
-    check(!PinLock.verify("01357", record), "a different PIN does not verify")
+    check(PinLock.verify("1357", record), "unlock: the right PIN verifies")
+    check(!PinLock.verify("1358", record), "unlock: a wrong PIN does not verify")
+    check(!PinLock.verify("135", record), "unlock: a short PIN does not verify")
+    check(!PinLock.verify("01357", record), "unlock: a 5-digit candidate does not verify")
+    check(!PinLock.verify("13570", record), "unlock: the PIN plus a digit does not verify")
 
     // Corrupt or absent records mean NO PIN — never a forever lockout.
     check(!PinLock.hasPin(null), "no record, no PIN")
@@ -1183,8 +1189,8 @@ private fun pinChecks() {
     check(!PinLock.verify("1357", null), "no record verifies nothing")
     check(!PinLock.verify("1357", "garbage"), "a corrupt record verifies nothing")
 
-    // The delay ladder: nothing before 5 failures, then 5 s
-    // doubling, capped at 60 s.
+    // The failure-counting delay ladder: nothing before 5
+    // consecutive failures, then 5 s doubling, capped at 60 s.
     val ladder = listOf(0 to 0L, 1 to 0L, 4 to 0L, 5 to 5L, 6 to 10L, 7 to 20L, 8 to 40L, 9 to 60L, 10 to 60L, 100 to 60L)
     for ((fails, expected) in ladder) {
         check(PinLock.delaySeconds(fails) == expected, "delay after $fails failures is $expected s")
@@ -1196,5 +1202,33 @@ private fun pinChecks() {
     check(!PinLock.shouldLock(pinSet = false, backgrounded = true), "no PIN never locks")
     check(!PinLock.shouldLock(pinSet = false, backgrounded = false), "no PIN, foreground, no lock")
 
-    println("PIN checks PASSED (format + pinned hash vector + records + delay ladder + lock decision)")
+    // The restored string set (§33): all 22 pin_* keys are in
+    // the catalog and in every language's OWN table, and the
+    // length copy says 4 — in English provably, and nowhere
+    // does a pin value still promise the old 4–6 range.
+    val pinKeys = listOf(
+        "pin_row", "pin_on", "pin_off", "pin_title", "pin_body_off", "pin_body_on",
+        "pin_honest", "pin_set", "pin_change", "pin_remove", "pin_enter_new",
+        "pin_confirm_new", "pin_enter_current", "pin_enter", "pin_locked_body",
+        "pin_wrong", "pin_mismatch", "pin_format", "pin_set_done", "pin_changed",
+        "pin_removed", "pin_wait"
+    )
+    check(pinKeys.size == 22, "the PIN key set is 22 keys")
+    for (key in pinKeys) {
+        check(key in Strings.KEYS, "$key is in the catalog")
+        for (lang in Strings.ALL) {
+            check(Strings.tableOf(lang).containsKey(key), "${lang.id} carries $key in its own table")
+        }
+    }
+    check(Strings.lookup(Lang.EN, "pin_format") == "A PIN is 4 digits.", "EN pin_format says 4 digits")
+    check(Strings.lookup(Lang.EN, "pin_enter_new") == "Enter a new PIN (4 digits)", "EN pin_enter_new says 4 digits")
+    for (lang in Strings.ALL) {
+        for (key in pinKeys) {
+            val v = Strings.lookup(lang, key)
+            check(!v.contains("4–6") && !v.contains("4-6") && !v.contains("4~6") && !v.contains("4〜6"),
+                "${lang.id}/$key must not promise the old 4-6 range: $v")
+        }
+    }
+
+    println("PIN checks PASSED (exactly-4 format + pinned hash vector + round trip + wrong-PIN rejection + delay ladder + lock decision + 22 keys x 16 tables)")
 }

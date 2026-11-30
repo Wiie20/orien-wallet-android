@@ -3,9 +3,21 @@ package id.wiie.orienwallet
 import java.security.MessageDigest
 
 /**
- * The app PIN's pure logic (§30, v0.6.0): format, the salted-hash
- * record, verification, the wrong-PIN delay ladder, and the lock
- * decision. No android.* imports, so the JVM check can pin it.
+ * The app PIN's pure logic (§30, v0.6.0; restored in v0.6.3,
+ * §33): format, the salted-hash record, verification, the
+ * wrong-PIN delay ladder, and the lock decision. No android.*
+ * imports, so the JVM check can pin it.
+ *
+ * v0.6.3 (§33): the PIN is EXACTLY 4 digits (the owner's order —
+ * the §30 4–6 range is gone). In practice no legacy record can
+ * exist on an upgrading install: v0.6.2 cleared every stored
+ * record on its first start (§32), and the owner's phone never
+ * had a PIN set at all. A hypothetical 5/6-digit record written
+ * by v0.6.0/v0.6.1 and carried past v0.6.2 could no longer
+ * verify — [isValidFormat] rejects it before the hash compare —
+ * and its recovery is the one the honest line has always
+ * stated: clear the app data and restore from the phrases (the
+ * PIN encrypts nothing, so nothing is lost but the record).
  *
  * SCOPE — the owner's words: "cuma buat diwal buka & layar
  * terkunci" (only for opening the app and the locked screen).
@@ -39,9 +51,11 @@ object PinLock {
     const val ITERATIONS = 20_000
     const val SALT_BYTES = 16
 
-    /** A PIN is 4 to 6 digits, nothing else. */
+    /** A PIN is exactly 4 digits, nothing else (§33). */
+    const val PIN_LENGTH = 4
+
     fun isValidFormat(pin: String): Boolean =
-        pin.length in 4..6 && pin.all { it.isDigit() }
+        pin.length == PIN_LENGTH && pin.all { it.isDigit() }
 
     private fun sha256(bytes: ByteArray): ByteArray =
         MessageDigest.getInstance("SHA-256").digest(bytes)

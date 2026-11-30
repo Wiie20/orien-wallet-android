@@ -22,6 +22,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -72,7 +73,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Orien Wallet — a My PCoin-style wallet on the official
  * orien-net library via JNI. Send (upstream signing only), activity,
- * address book, receive, recovery phrase card, SOL swaps (§18).
+ * receive, recovery phrase card, SOL swaps (§18).
  *
  * OWNER-ORDERED DESIGN (PROTOCOL.md section 17, 29 Nov 2026): NO LOCK,
  * NO PASSWORD. The owner chose this with the consequences stated
@@ -84,6 +85,26 @@ import java.util.concurrent.TimeUnit
  * screens under FLAG_SECURE, zero secret logging, and the headline
  * balance is the effective figure the validators agree on now
  * (checkpoint balance plus in-hour final deltas), as the CLI reports it.
+ *
+ * v0.6.2 (§32) RE-AFFIRMS the no-lock posture above: the §30 app
+ * PIN (a UI-only gate added in v0.6.0) is removed entirely on the
+ * owner's reversal, together with the address book; any stored
+ * PIN record is cleared at first start. The same release puts the
+ * wallet's own QR + a Scan button on Receive and removes every
+ * in-app Back button (system Back, via NavGraph, is the only back
+ * navigation).
+ *
+ * v0.6.3 (§33) — the owner reverses the PIN half of §32 the same
+ * morning: the PIN gate RETURNS, exactly 4 digits, its screens
+ * restyled to the owner's reference (fixed dark navy, four dots,
+ * a large bare keypad), all of its text from the string tables
+ * in the selected language. The §17 posture itself is unchanged
+ * and still stated on the set-PIN screen: the PIN is a UI gate
+ * only — it encrypts nothing. The address book does NOT return,
+ * and §32's other changes (Receive QR + Scan, no in-app Back
+ * buttons, Home riding higher) all stand. The same release
+ * removes the Wallets row from Settings (the screen itself, and
+ * its Home-pill access, are untouched).
  *
  * OWNER OVERRIDE (29 Nov 2026, §18.8): the phrase MAY be copied, but
  * only by an explicit tap on the "Copy phrase" button on the two
@@ -413,11 +434,11 @@ class MainActivity : Activity() {
     private var solSendQuote: JSONObject? = null
     private var solSendResultSig: String? = null
 
-    // App PIN state (§30, v0.6.0): the gate is UI-only — these
-    // fields track whether the pad is up and whether the app has
-    // been backgrounded since it was last unlocked. The PIN
-    // record itself lives in the prefs (PinLock); the PIN is
-    // never held in a field.
+    // App PIN state (§30, v0.6.0; restored v0.6.3, §33): the
+    // gate is UI-only — these fields track whether the pad is
+    // up and whether the app has been backgrounded since it was
+    // last unlocked. The PIN record itself lives in the prefs
+    // (PinLock); the PIN is never held in a field.
     private var appLocked = false
     private var backgroundedSinceStop = false
     /** Set before launching an in-flow system UI (the QR scanner,
@@ -567,10 +588,6 @@ class MainActivity : Activity() {
      * refresh) for the instant, local MAX. */
     private var sendBalanceLine: TextView? = null
     private var sendSpendable: BigInteger? = null
-
-    // Address book state.
-    private var bookPicker = false
-    private var bookEditIndex = -1
 
     // History state.
     private data class HEntry(
@@ -1017,11 +1034,16 @@ class MainActivity : Activity() {
         // (see ensureRegistry); the sealed check below then runs
         // on wallet #1 in its new home, as before.
         ensureRegistry()
-        // §30: the PIN gate comes before ANY wallet content. With
-        // a PIN set and at least one wallet on the phone, the pad
-        // is the first thing shown; the startup routing (which
-        // loads the wallet and resumes swaps) runs only after the
-        // unlock, from showLock's success path.
+        // §32 (v0.6.2): wipe the removed address book's stored
+        // entries (its file) with the feature — the delete is
+        // idempotent, and the book does not come back (§33).
+        try { File(filesDir, "address-book.json").delete() } catch (_: Exception) {}
+        // §33 (v0.6.3): the PIN gate RETURNS (the owner reversed
+        // the §32 removal) and comes before ANY wallet content.
+        // With a PIN set and at least one wallet on the phone,
+        // the pad is the first thing shown; the startup routing
+        // (which loads the wallet and resumes swaps) runs only
+        // after the unlock, from showLock's success path.
         if (pinIsSet() && activeWalletId != null) {
             appLocked = true
             showLock()
@@ -1031,8 +1053,8 @@ class MainActivity : Activity() {
     }
 
     /** Where a cold start lands — also where a PIN unlock lands
-     * (§30): the gates in order, exactly as onCreate routed them
-     * before the PIN existed. */
+     * (§30/§33): the gates in order, exactly as onCreate routed
+     * them before the PIN existed. */
     private fun routeStartup() {
         when {
             activeWalletId == null -> showFirstRun()
@@ -1069,18 +1091,17 @@ class MainActivity : Activity() {
         }
     }
 
-    // The PIN gate's lifecycle (§30, v0.6.0 — this SUPERSEDES the
-    // §17 note that stood here: the app now has a lock SCREEN,
-    // though still no lock on the wallet itself). The owner's
-    // rule: "kalo layar mati dia harus masukin pin" — whenever
-    // the app has been backgrounded (screen off, app switch,
-    // another app in front), coming back means the pad. onStop is
-    // where "backgrounded" becomes true; it also swaps the wallet
-    // UI for the opaque pad immediately, so the view the system
-    // could snapshot while we are away is the pad (which is
-    // FLAG_SECURE besides), never wallet data. In-flow system UI
-    // the app itself launched (scanner, chooser, share sheet)
-    // sets expectingInternalReturn first and does not count.
+    // The PIN gate's lifecycle (§30, v0.6.0; restored v0.6.3,
+    // §33). The owner's rule: "kalo layar mati dia harus masukin
+    // pin" — whenever the app has been backgrounded (screen off,
+    // app switch, another app in front), coming back means the
+    // pad. onStop is where "backgrounded" becomes true; it also
+    // swaps the wallet UI for the opaque pad immediately, so the
+    // view the system could snapshot while we are away is the
+    // pad (which is FLAG_SECURE besides), never wallet data.
+    // In-flow system UI the app itself launched (scanner,
+    // chooser, share sheet) sets expectingInternalReturn first
+    // and does not count.
     override fun onStop() {
         super.onStop()
         if (isFinishing) return
@@ -1098,8 +1119,8 @@ class MainActivity : Activity() {
     /** Returning to the app refreshes whatever data screen is
      * showing (§19) — a screen left open must not sit on hours-old
      * data. The refresh functions dedupe, so a resume that lands
-     * while a refresh is already running costs nothing. §30: a
-     * resume that finds the gate armed shows the pad instead —
+     * while a refresh is already running costs nothing. §30/§33:
+     * a resume that finds the gate armed shows the pad instead —
      * and while the pad is up, nothing refreshes. */
     override fun onResume() {
         super.onResume()
@@ -1138,8 +1159,7 @@ class MainActivity : Activity() {
             browserView?.goBack()
             return
         }
-        val parent = NavGraph.parent(screen, bookPicker, deleteFromMigration, addingWallet)
-        if (screen == Screen.ADDRESS_BOOK) bookPicker = false
+        val parent = NavGraph.parent(screen, deleteFromMigration, addingWallet)
         if (parent == null) {
             @Suppress("DEPRECATION") super.onBackPressed()
         } else {
@@ -1148,9 +1168,9 @@ class MainActivity : Activity() {
     }
 
     /** Rebuild the screen Back lands on, from the state its flow
-     * keeps in fields (the swap's id, the take's offer, the book's
-     * edit index, the send's quote). Screens that are never a Back
-     * parent fall through to Home. */
+     * keeps in fields (the swap's id, the take's offer, the send's
+     * quote). Screens that are never a Back parent fall through
+     * to Home. */
     private fun goToScreen(target: Screen) {
         when (target) {
             Screen.FIRST_RUN -> showFirstRun()
@@ -1167,7 +1187,6 @@ class MainActivity : Activity() {
             }
             Screen.HISTORY -> showHistory()
             Screen.RECEIVE -> showReceive()
-            Screen.ADDRESS_BOOK -> showAddressBook()
             Screen.SWAP -> showSwap()
             Screen.SWAP_DETAIL -> swapDetailId?.let { showSwapDetail(it) } ?: showSwap()
             Screen.MARKET -> showMarket()
@@ -1318,7 +1337,7 @@ class MainActivity : Activity() {
     }
 
     /** A screen with its own root (History's layout is fixed:
-     * header, list, Back). */
+     * header, list). */
     private fun showFixed(screen: Screen, build: (LinearLayout) -> Unit) {
         loadTheme()
         loadLanguage()
@@ -1752,7 +1771,6 @@ class MainActivity : Activity() {
             val c = card(col)
             body(c, tr("market"), PRIMARY, 18f)
             body(c, tr("market_later"), SECONDARY, 15.5f)
-            button(col, tr("back"), filled = false) { showHome() }
             startPricePoll()
         }
     }
@@ -2342,7 +2360,6 @@ class MainActivity : Activity() {
                 saveRegistry()
                 showWallets()
             }
-            button(col, tr("back")) { showWallets() }
         }
     }
 
@@ -2809,7 +2826,16 @@ class MainActivity : Activity() {
             // the leftover height is absorbed by the spacers
             // further down. Spacing only: no text, order or
             // element changed.
-            flexSpacer(col, 0.25f)
+            // §32 (v0.6.2, owner 30 Nov 08:57 WIB: "naikin
+            // sedikit posisinya"): the whole column from the
+            // tagline down to the Browser card rides a little
+            // higher still — this spacer's share drops to a
+            // tenth and the tagline's own top padding below
+            // drops 10dp → 4dp, ≈13dp less space above the
+            // motto on a typical screen. The header (wallet
+            // pill + status line) does not move, and no spacing
+            // BETWEEN the column's elements changes.
+            flexSpacer(col, 0.1f)
 
             // Centre: the tagline, then the big balance and its
             // USD estimate. The big number is the EFFECTIVE
@@ -2825,7 +2851,7 @@ class MainActivity : Activity() {
                 textSize = 13f
                 setTextColor(MUTED)
                 gravity = Gravity.CENTER
-                setPadding(0, dp(10), 0, 0)
+                setPadding(0, dp(4), 0, 0)
             })
             homeBalance = TextView(this).apply {
                 text = tr("orn_unknown")
@@ -3791,6 +3817,36 @@ class MainActivity : Activity() {
             body(col, tr("receive_body"), MUTED, 15f)
             val address = walletAddress ?: ""
             val c = card(col)
+            // §32 (v0.6.2): the wallet's own QR joins this screen
+            // (the owner's order — it replaces the removed address
+            // book as the way an address changes hands), drawn at
+            // a modest size on the Solana receive screen's pattern:
+            // a white tile, generated off the UI thread, ~172dp —
+            // deliberately NOT full-width.
+            val holder = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = GradientDrawable().apply {
+                    setColor(0xFFFFFFFF.toInt())
+                    cornerRadius = dp(16).toFloat()
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            val qrSize = dp(172)
+            qrImage = ImageView(this)
+            holder.addView(qrImage, LinearLayout.LayoutParams(qrSize, qrSize))
+            val holderLp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(4) }
+            c.addView(holder, holderLp)
+            qrNote = TextView(this).apply {
+                text = tr("qr_preparing")
+                textSize = 14f
+                setTextColor(MUTED)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, dp(10))
+            }
+            c.addView(qrNote)
             val addrView = TextView(this).apply {
                 text = address
                 textSize = 15f
@@ -3821,7 +3877,25 @@ class MainActivity : Activity() {
                     startActivity(Intent.createChooser(share, tr("share_address")))
                 }
             )
-            button(col, tr("back"), filled = true) { showHome() }
+            backgroundBounded({ QrPixels.argb(address, qrSize) }) { pixels ->
+                if (screen != Screen.RECEIVE || walletAddress != address) {
+                    return@backgroundBounded
+                }
+                if (pixels == null) {
+                    qrNote?.text = tr("qr_unavailable_copy")
+                } else {
+                    qrImage?.setImageBitmap(
+                        Bitmap.createBitmap(pixels, qrSize, qrSize, Bitmap.Config.ARGB_8888)
+                    )
+                    qrNote?.text = tr("qr_anyone")
+                }
+            }
+            // §32: scan someone else's code from here — a valid
+            // Orien address lands on Send with the recipient
+            // filled (onActivityResult's RECEIVE branch); anything
+            // else is rejected there with qr_not_orien and this
+            // screen stays up.
+            button(col, tr("scan_qr"), filled = true) { scanQr() }
         }
     }
 
@@ -3949,7 +4023,6 @@ class MainActivity : Activity() {
                 }
                 button(col, tr("open_camera"), filled = true) { scanQr() }
             }
-            button(col, tr("back"), filled = false) { showHome() }
         }
     }
 
@@ -4210,7 +4283,6 @@ class MainActivity : Activity() {
                 return b
             }
             val lp1 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(4) }
-            val lp2 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) }
             val lp3 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) }
             pickRow.addView(pickBtn(tr("paste")) {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -4222,18 +4294,15 @@ class MainActivity : Activity() {
                     toast(tr("clipboard_empty"))
                 }
             }, lp1)
-            pickRow.addView(pickBtn(tr("address_book")) { bookPicker = true; showAddressBook() }, lp2)
             pickRow.addView(pickBtn(tr("scan_qr")) { scanQr() }, lp3)
             col.addView(pickRow)
 
             // Recently used (§20): the recipients of submitted
             // sends, newest first — one tap fills the To field so
-            // the amount is all that's left to type. An address
-            // saved in the book shows its name. An empty list
+            // the amount is all that's left to type. An empty list
             // renders nothing at all.
             val recents = loadRecents()
             if (recents.isNotEmpty()) {
-                val names = bookNames()
                 body(col, tr("recently_used"), PRIMARY, 16f)
                 for (address in recents) {
                     val c = card(col)
@@ -4241,13 +4310,7 @@ class MainActivity : Activity() {
                         sendToField?.setText(address)
                         updateQuote()
                     }
-                    val name = names[address]?.takeIf { it.isNotEmpty() }
-                    if (name != null) {
-                        body(c, name, PRIMARY, 17f)
-                        body(c, shortAddress(address), MUTED, 14.5f)
-                    } else {
-                        body(c, shortAddress(address), PRIMARY, 17f)
-                    }
+                    body(c, shortAddress(address), PRIMARY, 17f)
                 }
             }
 
@@ -4343,7 +4406,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showHome() }
             refreshSendBalance()
         }
     }
@@ -4472,6 +4534,21 @@ class MainActivity : Activity() {
             if (!text.isNullOrEmpty() && screen == Screen.SEND) {
                 sendToField?.setText(text)
                 updateQuote()
+            } else if (!text.isNullOrEmpty() && screen == Screen.RECEIVE) {
+                // §32 (v0.6.2): Receive's own Scan button — the
+                // decoded text must BE an Orien address (the same
+                // canonical check the QR screen uses) before it is
+                // handed on: a valid scan lands on Send with the
+                // recipient filled; anything else is rejected
+                // here and the Receive screen stays up.
+                val scanned = FeeMath.canonicalAddress(text)
+                if (scanned != null) {
+                    showSend()
+                    sendToField?.setText(scanned)
+                    updateQuote()
+                } else {
+                    toast(tr("qr_not_orien"))
+                }
             } else if (!text.isNullOrEmpty() && screen == Screen.QR) {
                 // The QR screen's scan mode (§23): the decoded
                 // text must BE an Orien address (the same
@@ -4553,7 +4630,6 @@ class MainActivity : Activity() {
                 }
                 pollSendOutcome(generation, quote)
             }
-            button(col, tr("back")) { showSend() }
         }
     }
 
@@ -4732,20 +4808,6 @@ class MainActivity : Activity() {
                         else -> tr("final_plain")
                     }
                     body(c, detail, SECONDARY, 15.5f)
-                    // Offer to save a new recipient, one tap.
-                    val to = result.optString("to")
-                    if (to.isNotEmpty() && to != walletAddress && !bookContains(to)) {
-                        body(col, tr("save_address_q"), SECONDARY, 15.5f)
-                        val nameField = textField(col, tr("name_for_address"),
-                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-                        button(col, tr("save_address"), filled = false) {
-                            val book = loadBook()
-                            book.put(JSONObject().put("name", nameField.text.toString().trim()).put("address", to))
-                            saveBook(book)
-                            toast(tr("saved_book"))
-                            showHome()
-                        }
-                    }
                 }
                 "pending" -> {
                     title(col, tr("not_final_yet"))
@@ -4851,7 +4913,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showHome() }
             // Refresh the state in the background and repaint if it changed.
             val forAddress = walletAddress
             background({ parse(OrienBridge.nativePending()) }) { fresh ->
@@ -5004,11 +5065,6 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ))
 
-            val back = styledButton(tr("back"), filled = false) { showHome() }
-            root.addView(back, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) })
-
             // Instant paint from cache, then a background refresh.
             val cached = prefs().getString(wkey("history"), null)
             if (cached != null) {
@@ -5158,14 +5214,6 @@ class MainActivity : Activity() {
 
     private fun renderHistory() {
         val slot = historySlot ?: return
-        val bookNames = loadBook().let { book ->
-            val map = mutableMapOf<String, String>()
-            for (i in 0 until book.length()) {
-                val e = book.optJSONObject(i) ?: continue
-                map[e.optString("address")] = e.optString("name")
-            }
-            map
-        }
         val filtered = historyAll.filter { entry ->
             val directionOk = when (historyFilter) {
                 "sent" -> !entry.incoming
@@ -5175,8 +5223,7 @@ class MainActivity : Activity() {
             if (!directionOk) return@filter false
             if (historyQuery.isEmpty()) return@filter true
             val haystacks = listOfNotNull(
-                entry.counterparty, entry.payment, kindLabel(entry.kind),
-                entry.counterparty?.let { bookNames[it] }
+                entry.counterparty, entry.payment, kindLabel(entry.kind)
             )
             haystacks.any { it.lowercase().contains(historyQuery) }
         }
@@ -5190,7 +5237,7 @@ class MainActivity : Activity() {
                 append('|').append(e.kind).append(',').append(e.incoming).append(',')
                     .append(e.amountUnits).append(',').append(e.epoch).append(',')
                     .append(e.time).append(',').append(e.counterparty).append(',')
-                    .append(e.payment).append(',').append(e.counterparty?.let { bookNames[it] })
+                    .append(e.payment)
             }
         }
         if (sig == historyRenderedSig) return
@@ -5235,9 +5282,7 @@ class MainActivity : Activity() {
             }
             val other = entry.counterparty
             if (other != null) {
-                val name = bookNames[other]
-                val who = if (name != null) trf("name_addr", name, shortAddress(other)) else shortAddress(other)
-                body(c, if (entry.incoming) trf("from_who", who) else trf("to_who", who), SECONDARY, 15f)
+                body(c, if (entry.incoming) trf("from_who", shortAddress(other)) else trf("to_who", shortAddress(other)), SECONDARY, 15f)
             } else if (entry.kind == "mined" || entry.kind == "fees") {
                 body(c, tr("orien_network"), SECONDARY, 15f)
             }
@@ -5253,46 +5298,10 @@ class MainActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------ address book
-
-    private fun bookFile(): File = File(filesDir, "address-book.json")
-
-    private fun loadBook(): JSONArray {
-        return try {
-            val file = bookFile()
-            if (file.isFile) JSONArray(file.readText()) else JSONArray()
-        } catch (_: Exception) {
-            JSONArray()
-        }
-    }
-
-    private fun saveBook(book: JSONArray) {
-        try { bookFile().writeText(book.toString()) } catch (_: Exception) {}
-    }
-
-    private fun bookContains(address: String): Boolean {
-        val book = loadBook()
-        for (i in 0 until book.length()) {
-            if (book.optJSONObject(i)?.optString("address") == address) return true
-        }
-        return false
-    }
-
-    /** Address -> saved name, for labelling lists of addresses. */
-    private fun bookNames(): Map<String, String> {
-        val book = loadBook()
-        val map = mutableMapOf<String, String>()
-        for (i in 0 until book.length()) {
-            val e = book.optJSONObject(i) ?: continue
-            map[e.optString("address")] = e.optString("name")
-        }
-        return map
-    }
-
     // ------------------------------------------------------------ recently used (§20)
 
     /** The Send screen's recent recipients: addresses only (public
-     * data, the address book's class), most recent first, kept in
+     * data), most recent first, kept in
      * recent-recipients.json in the ACTIVE WALLET's directory
      * (§21 — the list belongs to the wallet that sent). The list
      * logic — dedupe, cap, tolerant parse — is Recents', pinned by
@@ -5786,7 +5795,6 @@ class MainActivity : Activity() {
             title(col, tr("swap"))
             if (view == null) {
                 body(col, tr("swap_fetching"), SECONDARY, 16f)
-                button(col, tr("back")) { showSwap() }
                 return@show
             }
             swapDetailPaintedKey =
@@ -5934,7 +5942,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
         }
     }
 
@@ -6122,7 +6129,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
         }
     }
 
@@ -6196,7 +6202,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
         }
     }
 
@@ -6286,7 +6291,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
         }
     }
 
@@ -6332,7 +6336,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
         }
     }
 
@@ -6368,7 +6371,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
         }
     }
 
@@ -6467,107 +6469,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSwap() }
-        }
-    }
-
-    private fun showAddressBook() {
-        // A plain sub-screen in both its lives (§20): the Send
-        // flow's recipient picker, and the book itself, reached
-        // from Settings since the Contacts tab was removed. Its
-        // Back button — and the system Back, via NavGraph — return
-        // to Send for the picker and to Home otherwise.
-        show(Screen.ADDRESS_BOOK, secure = false) { col -> addressBookBody(col) }
-    }
-
-    private fun addressBookBody(col: LinearLayout) {
-            title(col, tr("address_book"))
-            body(col, tr("book_body"), MUTED, 15f)
-            val book = loadBook()
-            if (book.length() == 0) {
-                body(col, tr("book_empty"), SECONDARY, 16f)
-            }
-            for (i in 0 until book.length()) {
-                val entry = book.optJSONObject(i) ?: continue
-                val name = entry.optString("name")
-                val address = entry.optString("address")
-                val c = card(col)
-                c.setOnClickListener {
-                    if (bookPicker) {
-                        bookPicker = false
-                        showSend()
-                        sendToField?.setText(address)
-                        updateQuote()
-                    } else {
-                        bookEditIndex = i
-                        showAddressEdit()
-                    }
-                }
-                body(c, name.ifEmpty { tr("no_name") }, PRIMARY, 17f)
-                body(c, shortAddress(address), MUTED, 14.5f)
-            }
-            button(col, tr("add_contact"), filled = true) {
-                bookEditIndex = -1
-                showAddressEdit()
-            }
-            button(col, tr("back")) {
-                if (bookPicker) {
-                    bookPicker = false
-                    showSend()
-                } else {
-                    showHome()
-                }
-            }
-    }
-
-    private fun showAddressEdit() {
-        val book = loadBook()
-        val existing = if (bookEditIndex >= 0) book.optJSONObject(bookEditIndex) else null
-        show(Screen.ADDRESS_EDIT, secure = false) { col ->
-            title(col, if (existing != null) tr("edit_contact") else tr("add_contact"))
-            val nameField = textField(col, tr("name_hint"),
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-            val addressField = textField(col, tr("book_address_hint"),
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 15f
-            }
-            if (existing != null) {
-                nameField.setText(existing.optString("name"))
-                addressField.setText(existing.optString("address"))
-            }
-            button(col, tr("paste_address")) {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-                if (!clip.isNullOrEmpty()) addressField.setText(clip) else toast(tr("clipboard_empty"))
-            }
-            val error = errorLabel(col)
-            button(col, tr("save"), filled = true) { btn ->
-                val typed = addressField.text.toString()
-                busyButton(btn, { parse(OrienBridge.nativeValidateAddress(typed)) }) { result ->
-                    if (!result.optBoolean("ok")) {
-                        error.text = result.optString("error", tr("address_invalid"))
-                    } else {
-                        val entry = JSONObject()
-                            .put("name", nameField.text.toString().trim())
-                            .put("address", result.optString("address"))
-                        if (bookEditIndex >= 0) book.put(bookEditIndex, entry) else book.put(entry)
-                        saveBook(book)
-                        showAddressBook()
-                    }
-                }
-            }
-            if (existing != null) {
-                button(col, tr("delete_contact")) {
-                    val next = JSONArray()
-                    for (i in 0 until book.length()) {
-                        if (i != bookEditIndex) next.put(book.optJSONObject(i))
-                    }
-                    saveBook(next)
-                    showAddressBook()
-                }
-            }
-            button(col, tr("back")) { showAddressBook() }
         }
     }
 
@@ -6576,16 +6477,20 @@ class MainActivity : Activity() {
     private fun showSettings() {
         show(Screen.SETTINGS, secure = false) { col ->
             title(col, tr("settings"))
-            button(col, tr("wallets")) { showWallets() }
+            // §33 (v0.6.3, owner's order): the Wallets row leaves
+            // Settings — the list starts with Currency now. The
+            // Wallets screen itself is untouched and is still
+            // reached from Home's header wallet pill.
             button(col, trf("currency_row", displayCurrency().code)) { showCurrency() }
             button(col, trf("theme_row", tr(appTheme.nameKey))) { showTheme() }
             button(col, trf("language_row", appLanguage.label)) { showLanguage() }
+            // §33: the PIN row returns with the restored gate
+            // (§30's row, in its old place in the list).
             button(col, trf("pin_row", if (pinIsSet()) tr("pin_on") else tr("pin_off"))) {
                 pinFlowStage = 0
                 pinCandidate = null
                 showPin()
             }
-            button(col, tr("address_book")) { bookPicker = false; showAddressBook() }
             val about = card(col)
             body(about, trf("wallet_version", versionText()), PRIMARY, 16f)
             val activeEntry = walletEntries.firstOrNull { it.id == activeWalletId }
@@ -6602,7 +6507,6 @@ class MainActivity : Activity() {
                 deleteTargetId = activeWalletId
                 showDeleteConfirm()
             }
-            button(col, tr("back"), filled = true) { showHome() }
         }
     }
 
@@ -6650,7 +6554,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back"), filled = true) { showSettings() }
         }
     }
 
@@ -6710,7 +6613,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back"), filled = true) { showSettings() }
         }
     }
 
@@ -6759,7 +6661,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back"), filled = true) { showSettings() }
         }
     }
 
@@ -6797,11 +6698,23 @@ class MainActivity : Activity() {
                     toast(tr("phrase_copied"))
                 }
             }
-            button(col, tr("back"), filled = true) { showWallets() }
         }
     }
 
-    // ------------------------------------------------------------ app PIN (§30)
+    // ------------------------------------------------------------ app PIN (§30, restored §33)
+
+    // The PIN screens' FIXED palette (§33, the owner's reference):
+    // a very dark navy that ignores the selected theme — the
+    // reference lock screen is the same dark in every app that
+    // uses this style, and the pad must read identically in all
+    // ten themes.
+    private val PIN_BG = 0xFF0B1622.toInt()
+    private val PIN_INK = 0xFFFFFFFF.toInt()
+    private val PIN_MUTED = 0xFF8FA6BC.toInt()
+    private val PIN_DOT_OFF = 0xFF1B2C40.toInt()
+    private val PIN_PRESS = 0xFF1E344C.toInt()
+    private val PIN_LINE = 0xFF33506E.toInt()
+    private val PIN_ERROR = 0xFFFF9E94.toInt()
 
     private fun pinRecord(): String? = prefs().getString(PinLock.PREF_KEY, null)
 
@@ -6838,90 +6751,203 @@ class MainActivity : Activity() {
         resetPinFailures()
     }
 
-    /** The numeric PIN pad: dots over a 3×4 grid (1–9, ⌫, 0, ✓).
-     * [onSubmit] receives the entered PIN and a clear action —
-     * a rejected PIN clears the pad, an accepted one navigates
-     * away. The pad is themed like every other surface: it is
-     * built from the active palette at show time. */
+    /** The PIN screens' root (§33): an opaque, FLAG_SECURE,
+     * full-screen surface in the fixed dark navy — deliberately
+     * NOT built by show(), whose palette follows the theme. Like
+     * show(), it replaces the whole content view, so while the
+     * lock pad is up no wallet view survives behind it. */
+    private fun showPinRoot(screen: Screen, build: (LinearLayout) -> Unit) {
+        loadTheme()
+        loadLanguage()
+        this.screen = screen
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(PIN_BG) }
+            setPadding(dp(24), dp(24), dp(24), dp(28))
+        }
+        build(root)
+        setContentView(root)
+    }
+
+    /** Title + subtitle, centered in the upper-middle of the PIN
+     * screen (the reference's arrangement): a bold white title
+     * over a smaller muted line — both from the string tables, in
+     * the user's selected language, like every other PIN text. */
+    private fun pinTitleBlock(root: LinearLayout, titleText: String, subtitleText: String) {
+        flexSpacer(root, 0.9f)
+        root.addView(TextView(this).apply {
+            text = titleText
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(PIN_INK)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        root.addView(TextView(this).apply {
+            text = subtitleText
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(PIN_MUTED)
+            setPadding(0, dp(8), 0, 0)
+        })
+    }
+
+    /** The PIN screens' error line: centered, soft red on the
+     * navy, with its height reserved so a message appearing or
+     * clearing never shifts the pad. */
+    private fun pinErrorLabel(root: LinearLayout): TextView {
+        val label = TextView(this).apply {
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(PIN_ERROR)
+            minHeight = dp(24)
+            setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(label)
+        return label
+    }
+
+    /** A full-width button in the PIN screens' fixed style:
+     * filled = white on navy ink; plain = navy outline, white
+     * text. Used by the Settings → PIN menu stage and the flow's
+     * Cancel — the pad keys are buildPinPad's own. */
+    private fun pinButton(parent: LinearLayout, text: String, filled: Boolean, onClick: () -> Unit) {
+        val b = Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 16.5f
+            minHeight = dp(52)
+            background = GradientDrawable().apply {
+                if (filled) setColor(PIN_INK) else setColor(0x00000000)
+                cornerRadius = dp(14).toFloat()
+                if (!filled) setStroke(dp(1), PIN_LINE)
+            }
+            setTextColor(if (filled) PIN_BG else PIN_INK)
+            setOnClickListener { onClick() }
+        }
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10) }
+        parent.addView(b, lp)
+    }
+
+    /** The numeric PIN pad in the reference style (§33): exactly
+     * four dots over a large, bare keypad — 1–9 in a 3×3 grid,
+     * 0 centered in the last row, a quiet ⌫ at its right. Digits
+     * are plain white numerals with no circles or boxes; a press
+     * shows a subtle navy highlight. There is no submit key:
+     * entry COMPLETES at the 4th digit and [onSubmit] fires at
+     * once, receiving the PIN and a clear action — a rejected
+     * PIN clears the pad, an accepted one navigates away. A 5th
+     * digit cannot be entered: the buffer caps at four and the
+     * submit has already fired. */
     private fun buildPinPad(
-        col: LinearLayout,
-        error: TextView,
+        root: LinearLayout,
         onSubmit: (String, () -> Unit) -> Unit
     ) {
         val entered = StringBuilder()
-        val dots = TextView(this).apply {
-            textSize = 24f
+        val dotsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setTextColor(PRIMARY)
-            setPadding(0, dp(10), 0, dp(16))
         }
-        col.addView(dots)
+        val dotsLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(22)
+        }
+        root.addView(dotsRow, dotsLp)
+        val dots = Array(PinLock.PIN_LENGTH) {
+            View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply {
+                    leftMargin = dp(7)
+                    rightMargin = dp(7)
+                }
+            }
+        }
+        dots.forEach { dotsRow.addView(it) }
+        fun dotDrawable(filled: Boolean) = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (filled) {
+                setColor(PIN_INK)
+            } else {
+                setColor(PIN_DOT_OFF)
+                setStroke(dp(1), PIN_MUTED)
+            }
+        }
         fun paintDots() {
-            dots.text = if (entered.isEmpty()) "○ ○ ○ ○"
-                else entered.map { "●" }.joinToString(" ")
+            dots.forEachIndexed { i, v -> v.background = dotDrawable(i < entered.length) }
         }
         paintDots()
+        flexSpacer(root, 1.1f)
         val grid = GridLayout(this).apply { columnCount = 3 }
         val gridLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        col.addView(grid, gridLp)
-        fun padKey(label: String, action: () -> Unit) {
-            val b = Button(this).apply {
+        root.addView(grid, gridLp)
+        fun keyLp() = GridLayout.LayoutParams().apply {
+            width = dp(88)
+            height = dp(70)
+            setMargins(dp(5), dp(5), dp(5), dp(5))
+        }
+        fun padKey(label: String, sizeSp: Float, color: Int, action: () -> Unit) {
+            val k = TextView(this).apply {
                 text = label
-                isAllCaps = false
-                textSize = 21f
-                setTextColor(PRIMARY)
-                minWidth = dp(48)
-                minHeight = dp(48)
-                background = GradientDrawable().apply {
-                    setColor(INSET)
-                    cornerRadius = dp(16).toFloat()
-                    setStroke(dp(1), CARD_STROKE)
+                textSize = sizeSp
+                gravity = Gravity.CENTER
+                setTextColor(color)
+                isClickable = true
+                background = StateListDrawable().apply {
+                    addState(
+                        intArrayOf(android.R.attr.state_pressed),
+                        GradientDrawable().apply {
+                            setColor(PIN_PRESS)
+                            cornerRadius = dp(35).toFloat()
+                        }
+                    )
+                    addState(intArrayOf(), GradientDrawable().apply { setColor(0x00000000) })
                 }
                 setOnClickListener { action() }
             }
-            grid.addView(b, GridLayout.LayoutParams().apply {
-                width = dp(80); height = dp(60)
-                setMargins(dp(4), dp(4), dp(4), dp(4))
-            })
+            grid.addView(k, keyLp())
         }
         val clear: () -> Unit = { entered.setLength(0); paintDots() }
-        for (d in 1..9) {
-            padKey(d.toString()) {
-                if (entered.length < 6) { entered.append(d); paintDots() }
-            }
+        fun digit(d: Char) {
+            if (entered.length >= PinLock.PIN_LENGTH) return
+            entered.append(d)
+            paintDots()
+            if (entered.length == PinLock.PIN_LENGTH) onSubmit(entered.toString(), clear)
         }
-        padKey("⌫") {
-            if (entered.isNotEmpty()) { entered.deleteCharAt(entered.length - 1); paintDots() }
+        for (d in '1'..'9') {
+            padKey(d.toString(), 30f, PIN_INK) { digit(d) }
         }
-        padKey("0") {
-            if (entered.length < 6) { entered.append('0'); paintDots() }
-        }
-        padKey("✓") {
-            val pin = entered.toString()
-            if (PinLock.isValidFormat(pin)) {
-                onSubmit(pin, clear)
-            } else {
-                error.text = tr("pin_format")
+        // Last row: an empty cell, 0 centered, the quiet ⌫.
+        grid.addView(View(this), keyLp())
+        padKey("0", 30f, PIN_INK) { digit('0') }
+        padKey("⌫", 23f, PIN_MUTED) {
+            if (entered.isNotEmpty()) {
+                entered.deleteCharAt(entered.length - 1)
+                paintDots()
             }
         }
     }
 
-    /** The lock screen itself: an opaque, FLAG_SECURE surface —
-     * the pad is ALL that exists while it shows (show() replaces
-     * the whole content view, so no wallet view survives behind
-     * it). A correct PIN is an instant hash compare (PinLock) —
-     * no unsealing, no lag — and lands on the startup routing. */
+    /** The lock screen itself: the pad is ALL that exists while
+     * it shows (showPinRoot replaces the whole content view),
+     * opaque and FLAG_SECURE. A correct PIN is an instant hash
+     * compare (PinLock) — no unsealing, no lag — and lands on
+     * the startup routing. */
     private fun showLock() {
         appLocked = true
-        show(Screen.LOCK, secure = true) { col ->
-            title(col, tr("pin_enter"))
-            body(col, tr("pin_locked_body"), MUTED, 15f)
-            val error = errorLabel(col)
+        showPinRoot(Screen.LOCK) { root ->
+            pinTitleBlock(root, tr("pin_enter"), tr("pin_locked_body"))
+            val error = pinErrorLabel(root)
             val wait = pinWaitSeconds()
             if (wait > 0) error.text = trf("pin_wait", wait)
-            buildPinPad(col, error) { entered, clear ->
+            buildPinPad(root) { entered, clear ->
                 val w = pinWaitSeconds()
                 when {
                     w > 0 -> {
@@ -6945,21 +6971,24 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Settings → PIN (§30): set / change / remove, staged inside
-     * this one screen by [pinFlowStage] — 0 menu, 1 set:enter,
-     * 2 set:confirm, 3 change:current, 4 change:enter,
-     * 5 change:confirm, 6 remove:current. The honest line
-     * (pin_honest) is on the menu stage, before any PIN exists:
-     * the PIN locks the screen, it does not encrypt the wallet,
-     * and a forgotten PIN means clearing the app data and
-     * restoring from the phrases. Changing or removing first
-     * proves the current PIN under the same delay rules as the
-     * lock screen. */
+    /** Settings → PIN (§30, restored §33): set / change / remove,
+     * staged inside this one screen by [pinFlowStage] — 0 menu,
+     * 1 set:enter, 2 set:confirm, 3 change:current,
+     * 4 change:enter, 5 change:confirm, 6 remove:current. The
+     * whole screen wears the reference dark style; its pads are
+     * buildPinPad's. The honest line (pin_honest) is on the menu
+     * stage, before any PIN exists: the PIN locks the screen, it
+     * does not encrypt the wallet, and a forgotten PIN means
+     * clearing the app data and restoring from the phrases.
+     * Changing or removing first proves the current PIN under
+     * the same delay rules as the lock screen. No in-app Back
+     * button (§32 stands): the system Back routes to Settings
+     * via NavGraph, and the flow's own Cancel returns to the
+     * menu stage. */
     private fun showPin() {
-        show(Screen.PIN, secure = true) { col ->
-            title(col, tr("pin_title"))
-            val error = errorLabel(col)
-            fun currentPad() = buildPinPad(col, error) { entered, clear ->
+        showPinRoot(Screen.PIN) { root ->
+            lateinit var error: TextView
+            fun currentPad() = buildPinPad(root) { entered, clear ->
                 val w = pinWaitSeconds()
                 when {
                     w > 0 -> {
@@ -6987,7 +7016,7 @@ class MainActivity : Activity() {
                 }
             }
             fun newPad(confirmStage: Int, doneToast: String) =
-                buildPinPad(col, error) { entered, _ ->
+                buildPinPad(root) { entered, _ ->
                     if (pinCandidate == null) {
                         pinCandidate = entered
                         pinFlowStage = confirmStage
@@ -7007,46 +7036,65 @@ class MainActivity : Activity() {
                 }
             when (pinFlowStage) {
                 1 -> {
-                    body(col, tr("pin_enter_new"), PRIMARY, 16f)
+                    pinTitleBlock(root, tr("pin_title"), tr("pin_enter_new"))
+                    error = pinErrorLabel(root)
                     newPad(2, "pin_set_done")
                 }
                 2, 5 -> {
-                    body(col, tr("pin_confirm_new"), PRIMARY, 16f)
+                    pinTitleBlock(root, tr("pin_title"), tr("pin_confirm_new"))
+                    error = pinErrorLabel(root)
                     newPad(if (pinFlowStage == 2) 2 else 5, if (pinFlowStage == 2) "pin_set_done" else "pin_changed")
                 }
                 3, 6 -> {
-                    body(col, tr("pin_enter_current"), PRIMARY, 16f)
+                    pinTitleBlock(root, tr("pin_title"), tr("pin_enter_current"))
+                    error = pinErrorLabel(root)
                     currentPad()
                 }
                 4 -> {
-                    body(col, tr("pin_enter_new"), PRIMARY, 16f)
+                    pinTitleBlock(root, tr("pin_title"), tr("pin_enter_new"))
+                    error = pinErrorLabel(root)
                     newPad(5, "pin_changed")
                 }
                 else -> {
+                    pinTitleBlock(
+                        root, tr("pin_title"),
+                        if (pinIsSet()) tr("pin_body_on") else tr("pin_body_off")
+                    )
+                    error = pinErrorLabel(root)
+                    root.addView(View(this), LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(18)
+                    ))
                     if (pinIsSet()) {
-                        body(col, tr("pin_body_on"), SECONDARY, 15.5f)
-                        button(col, tr("pin_change"), filled = true) {
+                        pinButton(root, tr("pin_change"), filled = true) {
                             pinFlowStage = 3
                             showPin()
                         }
-                        button(col, tr("pin_remove")) {
+                        pinButton(root, tr("pin_remove"), filled = false) {
                             pinFlowStage = 6
                             showPin()
                         }
                     } else {
-                        body(col, tr("pin_body_off"), SECONDARY, 15.5f)
-                        button(col, tr("pin_set"), filled = true) {
+                        pinButton(root, tr("pin_set"), filled = true) {
                             pinFlowStage = 1
                             pinCandidate = null
                             showPin()
                         }
                     }
-                    body(col, tr("pin_honest"), MUTED, 14.5f)
-                    button(col, tr("back"), filled = true) { showSettings() }
+                    root.addView(TextView(this).apply {
+                        text = tr("pin_honest")
+                        textSize = 14.5f
+                        gravity = Gravity.CENTER
+                        setTextColor(PIN_MUTED)
+                        setPadding(dp(8), dp(8), dp(8), 0)
+                    })
+                    flexSpacer(root, 1.1f)
                 }
             }
             if (pinFlowStage != 0) {
-                button(col, tr("cancel")) {
+                root.addView(View(this), LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(14)
+                ))
+                pinButton(root, tr("cancel"), filled = false) {
                     pinFlowStage = 0
                     pinCandidate = null
                     showPin()
@@ -7230,7 +7278,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back"), filled = true) { showHome() }
         }
     }
 
@@ -7446,7 +7493,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSolana() }
         }
     }
 
@@ -7481,7 +7527,6 @@ class MainActivity : Activity() {
                     toast(tr("phrase_copied"))
                 }
             }
-            button(col, tr("back"), filled = true) { showSolana() }
         }
     }
 
@@ -7560,7 +7605,6 @@ class MainActivity : Activity() {
                     qrNote?.text = tr("qr_anyone")
                 }
             }
-            button(col, tr("back"), filled = true) { showSolana() }
         }
     }
 
@@ -7740,7 +7784,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSolana() }
             background({ fetchSolanaBalancesSync(address) }) { fresh ->
                 if (screen != Screen.SOLANA_SEND || solanaAddress != address) return@background
                 if (fresh != null) {
@@ -7801,7 +7844,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            button(col, tr("back")) { showSolanaSend() }
         }
     }
 
@@ -7861,7 +7903,6 @@ class MainActivity : Activity() {
                 copyText("Solana signature", signature)
                 toast(tr("copied"))
             }
-            button(col, tr("back"), filled = true) { showSolana() }
         }
     }
 
