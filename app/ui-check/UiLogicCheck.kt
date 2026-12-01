@@ -11,6 +11,8 @@ import id.wiie.orienwallet.RefreshGate
 import id.wiie.orienwallet.Currencies
 import id.wiie.orienwallet.Currency
 import id.wiie.orienwallet.FeeMath
+import id.wiie.orienwallet.HomeMenu
+import id.wiie.orienwallet.HomeMenuItem
 import id.wiie.orienwallet.NavGraph
 import id.wiie.orienwallet.Network
 import id.wiie.orienwallet.PinLock
@@ -70,6 +72,11 @@ import java.math.BigInteger
  * tombstones, the referral code/state rules, the profile
  * helpers and the link's money rule, plus the 118 new keys in
  * all sixteen tables) and the nine Network screens' routing.
+ * §36 (v0.9.0) adds HomeMenu (the new Home menu's item set
+ * and order, the tap-to-expand state machine and the
+ * expanded pill's on-screen geometry, plus the 3 new keys in
+ * all sixteen tables). No new screens: the menu routes to
+ * existing ones, so the routing checks stand unchanged.
  */
 fun main() {
     feeChecks()
@@ -92,6 +99,7 @@ fun main() {
     chartChecks()
     explorerChecks()
     networkChecks()
+    menuChecks()
     println("ALL CHECKS PASSED")
 }
 
@@ -1598,4 +1606,62 @@ private fun networkChecks() {
     }
 
     println("Network checks PASSED (member store + tombstones + referral rules + profile helpers + link money rule + 118 keys x16)")
+}
+
+/** The Home menu (§36, v0.9.0): the six items in the desktop
+ * menu's order, each with its Strings key (present in all
+ * sixteen tables) and a glyph; the tap state machine — the
+ * first tap expands, a tap on the open item navigates, a tap
+ * on any other item only moves the expansion; and the
+ * expanded pill's geometry — left-anchored while it fits,
+ * right-anchored at the screen's edge, always fully inside
+ * the frame. */
+private fun menuChecks() {
+    check(
+        HomeMenu.ITEMS.map { it.labelKey } ==
+            listOf("send", "receive", "exchange", "articles", "apps", "settings"),
+        "home menu items/order (§36), was ${HomeMenu.ITEMS.map { it.labelKey }}"
+    )
+    check(HomeMenu.ITEMS.size == 6, "exactly six home menu items")
+    check(
+        HomeMenu.ITEMS.map { it.labelKey }.distinct().size == 6,
+        "menu label keys must be unique"
+    )
+    for (item in HomeMenu.ITEMS) {
+        check(item.glyph.isNotBlank(), "menu glyph for ${item.labelKey} must not be blank")
+        check(
+            Strings.KEYS.contains(item.labelKey),
+            "menu key ${item.labelKey} must exist in the Strings catalog"
+        )
+        for (lang in Strings.ALL) {
+            check(
+                Strings.tableOf(lang)[item.labelKey]?.isNotBlank() == true,
+                "${lang.id} must carry the menu key ${item.labelKey}"
+            )
+        }
+    }
+
+    // The tap state machine.
+    for (i in HomeMenu.ITEMS.indices) {
+        check(!HomeMenu.navigates(-1, i), "first tap on item $i expands, never navigates")
+        check(HomeMenu.navigates(i, i), "a tap on the open item $i navigates")
+        for (j in HomeMenu.ITEMS.indices) {
+            if (j != i) check(
+                !HomeMenu.navigates(i, j),
+                "a tap on item $j while $i is open only moves the expansion"
+            )
+        }
+    }
+
+    // Pill geometry on a 360dp-wide frame with six 60dp slots.
+    check(HomeMenu.pillLeft(0, 60, 140, 360) == 0, "the first item's pill starts at its slot's left edge")
+    check(HomeMenu.pillLeft(60, 60, 140, 360) == 60, "a pill that fits anchors to the slot's left edge")
+    check(HomeMenu.pillLeft(300, 60, 140, 360) == 220, "the last item's pill right-anchors inside the frame")
+    for (slot in HomeMenu.ITEMS.indices) {
+        val left = HomeMenu.pillLeft(slot * 60, 60, 150, 360)
+        check(left >= 0 && left + 150 <= 360, "the pill for slot $slot stays on screen, was $left")
+    }
+    check(HomeMenu.pillLeft(300, 60, 400, 360) == 0, "a pill wider than the frame pins to the left edge")
+
+    println("Home menu checks PASSED (6 items + tap state machine + pill geometry + 3 keys x16)")
 }

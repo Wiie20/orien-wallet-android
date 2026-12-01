@@ -3623,3 +3623,157 @@ by name, including the "Name – note" suffixed forms.
   (a real, if tiny, ORN payment), the picture upload, and
   the live referral states are proven here only to the
   harness + build level.
+
+## §36 — v0.9.0 (versionCode 24): the new Home menu in the desktop's style, and the COMBINED release — desktop parity PHASE 2 ships with it (owner's orders 1 Dec 2026 08:27 + 08:32 WIB; release ordered 17:52 WIB: "Mulai build menu sekarang")
+
+The §35 hold is lifted by this release: v0.9.0 is ONE
+GitHub release carrying both the §35 phase-2 build (the
+Network account, wallet linking, referrals, members in the
+address book — verified there and unchanged here) and the
+new Home menu below. The unpublished v0.8.0 build is
+superseded; its versionCode 23 was never released, so 24
+follows 22 in the public line.
+
+### 1. The menu
+
+The official desktop wallet's new Home (announced by
+@OrienNetwork, 1 Dec 04:03 WIB) puts a row of ROUND buttons
+under the balance card — Send, Receive, Exchange, Articles,
+Apps, Settings — each expanding to show its label when
+highlighted. Home here now wears the same row, in the same
+order, in the same place: directly under the balance group.
+It REPLACES the three large Receive/Send/Swap pills that
+stood there from §19 to v0.8.0 — the menu covers their
+three destinations and adds Articles, Apps and Settings
+beside them. The header gear still opens Settings as
+before; nothing else on Home moves: the Market section,
+the asset rows, the swap card and the Browser and Explorer
+entries keep their places below the menu.
+
+The item set, the tap rule and the pill geometry are pure
+Kotlin in Menu.kt (HomeMenuItem / HomeMenu), pinned by the
+harness's new menuChecks suite.
+
+### 2. Tap to expand (there is no hover on a phone)
+
+Desktop expands the label on hover. The owner's phone
+ruling (08:32 WIB) is that the expansion runs on TAP and
+must not collide with anything:
+
+- First tap on a round button expands it: an accent-filled
+  pill carrying the button's glyph and label appears OVER
+  the row. A tap on the expanded pill navigates. A second
+  tap on the still-open button navigates too. A tap on a
+  different button moves the expansion there instead of
+  navigating (HomeMenu.navigates: a tap navigates only when
+  it lands on the already-expanded item).
+- The pill is an overlay inside the menu's own frame: the
+  row underneath never reflows, so no neighbour ever moves
+  or gets squeezed. Its left edge is computed after layout
+  by HomeMenu.pillLeft — anchored to the button's left edge
+  while it fits, right-anchored to the button's right edge
+  when it would run off the screen, and clamped into the
+  frame whatever the numbers say. On a narrow phone the
+  Settings pill therefore grows leftwards over the row and
+  still lands fully on screen.
+- The expansion state is a plain local of the Home build:
+  leaving Home and returning rebuilds the menu collapsed,
+  exactly as a fresh look at the desktop's Home starts
+  un-hovered.
+
+### 3. Where the six buttons go
+
+Every button routes to a real destination; there are no
+dead buttons, and no screen was added (NavGraph still
+routes the same 57 screens, and the harness proves it):
+
+- Send → openSend() — the Send flow, as the old pill.
+- Receive → showReceive() — as the old pill.
+- Exchange → showSwap() — the Swap screen: the direct SOL
+  swaps and the board are this app's exchange, as the old
+  Swap pill opened.
+- Articles → the in-app Browser opened on the official
+  guide, https://orien.network/how-it-works/ — the articles
+  the project publishes (showBrowserAt points the one
+  WebView at the page first; the Browser's orien.network-
+  only rule is unchanged). A native Articles screen remains
+  a later parity phase (§34's gap list); it is not faked
+  here — the button opens the real published articles in
+  the app's own browser.
+- Apps → showBrowser() — the in-app Browser, the app's web
+  surface, as the desktop's Apps opens its web view; the
+  Browser entry card further down Home opens the same
+  screen, as it has since §23.
+- Settings → showSettings() — the same screen the header
+  gear opens.
+
+### 4. Phone comfort (owner, 1 Dec 08:32 WIB)
+
+- Every menu slot is a 72dp-tall, equal-share tap target —
+  at least 48dp wide on any real phone — and the round
+  buttons themselves are 56dp circles, above the 48dp
+  minimum in both dimensions.
+- The expanded pill is 56dp tall with a 16sp bold label:
+  readable at a glance, tappable without aim.
+- The row sits directly under the balance, high in the
+  one-thumb zone, with the same 18dp breathing room below
+  it that the old pills had.
+- Every slot carries its destination's label as a content
+  description, so a screen reader names all six
+  destinations without needing the visual expansion.
+- Labels are real Strings keys in all sixteen languages:
+  send / receive / settings already existed; exchange,
+  articles and apps are new (§36 adds 3 keys × 16 tables —
+  622 keys per table).
+
+### 5. What did NOT change
+
+No mining anywhere (the menu has no mining item and none
+was added anywhere else). No seal, no biometrics — the
+§17 no-lock storage and the §33 PIN are untouched, and the
+PIN flow does not appear in this diff at all. The §35
+money rule is untouched: the profile-link confirm screen
+remains the only send path of phase 2, and the menu adds
+no new way to move funds — Send and Exchange open the same
+screens (and the same confirmations) as before.
+
+### 6. Verification
+
+- JVM harness: ALL CHECKS PASSED, including the new
+  menuChecks suite (the six items and their order, every
+  label key present in all sixteen tables, the tap state
+  machine, and the pill geometry: left-anchor, right-anchor
+  at the edge, always on screen, wider-than-frame pin) and
+  the language suite at 622 keys × 16 tables. NavGraph
+  still proves Back routing + termination for all 57
+  screens — no screen was added.
+- Rust bridge: cargo check clean; the release build
+  rebuilds liborien_bridge.so from the same tree.
+- APK: v0.9.0 (versionCode 24), 6,609,903 bytes, SHA-256
+  3acee365f6e1a4b8fa244085ace1806d8c7b2cd649397aee13b56de4e6edea77,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0, so the
+  update installs in place. (The byte total happens to
+  equal v0.8.0's exactly; the contents differ — classes.dex
+  grew 3,785,424 → 3,791,280 with the menu code and the 48
+  new strings, and the SHA-256 above is this build's own.)
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v090.py — the §21.4 pattern set,
+  APK + staging tree): 0 hits on the APK; the staging walk
+  reports the same 26 pre-existing hits as the v0.7.0 and
+  v0.8.0 trees (published BIP39 test vectors in fixtures +
+  long-documented public addresses). This release adds
+  zero new hits.
+- Staging: synced and committed as Wiie20, pushed, and
+  released on GitHub as v0.9.0 (Latest) with the APK
+  attached — the combined release §35 promised. The
+  UNOFFICIAL labelling is unchanged.
+- No device testing — the owner's phone is the real test,
+  as with every release. In particular the tap-expand feel
+  of the menu (and the ⊞/≡ glyphs' rendering in the
+  phone's font), the §35 link payment itself (a real, if
+  tiny, ORN payment), the picture upload, and the live
+  referral states are proven here only to the harness +
+  build level.

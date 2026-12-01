@@ -3169,6 +3169,18 @@ class MainActivity : Activity() {
         paintBrowserChrome()
     }
 
+    /** Open the Browser on one specific official page (§36):
+     * the Home menu's Articles button lands on the project's
+     * published guide. The one WebView is reused as always —
+     * this only points it at the page first when it is not
+     * already there. The Browser stays a viewer for
+     * orien.network only; this changes no browser rule. */
+    private fun showBrowserAt(url: String) {
+        val web = browser()
+        if (web.url != url) web.loadUrl(url)
+        showBrowser()
+    }
+
     // ------------------------------------------------------------ home (My PCoin layout)
 
     private fun showHome() {
@@ -3377,56 +3389,160 @@ class MainActivity : Activity() {
             })
             flexSpacer(col)
 
-            // Three large pill actions: Receive / Send / Swap.
-            val actions = LinearLayout(this).apply {
+            // The Home menu (§36, v0.9.0): the row of ROUND
+            // buttons under the balance, in the new style of
+            // the official desktop wallet (owner's order,
+            // 1 Dec 08:27 WIB — the desktop's announcement post
+            // is dated 1 Dec 04:03 WIB). Six destinations in the
+            // desktop's order: Send / Receive / Exchange /
+            // Articles / Apps / Settings. It replaces the three
+            // large pills that stood here from §19 to v0.8.0:
+            // the menu covers their three destinations and adds
+            // Articles, Apps and Settings beside them. (The
+            // header gear above still opens Settings too.)
+            //
+            // Desktop expands a button's label on hover; a
+            // phone has no hover, so the expansion runs on TAP
+            // (owner, 1 Dec 08:32 WIB): the first tap expands
+            // the button into a pill showing its label, a tap
+            // on the expanded pill — or a second tap on the
+            // open button — navigates, and a tap on another
+            // button moves the expansion there (the rule is
+            // HomeMenu.navigates, pinned by the JVM check). The
+            // pill is an overlay inside this frame: the row
+            // never reflows, and HomeMenu.pillLeft keeps the
+            // pill on screen, so the expansion cannot collide
+            // with a neighbour or run off a narrow phone.
+            //
+            // Phone comfort (owner, 1 Dec 08:32 WIB: "Bikin ui
+            // nya nyaman di hp"): every slot is a 72dp-tall,
+            // equal-share (≥48dp wide on any real phone) tap
+            // target; the circles are 56dp; the expanded pill
+            // is 56dp tall with a 16sp label; the row sits
+            // directly under the balance, in one-thumb reach;
+            // and every slot carries its label as a content
+            // description, so a screen reader names the
+            // destination without the expansion dance.
+            val menuWrap = FrameLayout(this)
+            val menuRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, dp(18))
             }
-            fun actionPill(icon: String, label: String, onClick: () -> Unit): LinearLayout {
-                val p = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = GradientDrawable().apply {
-                        setColor(CARD)
-                        cornerRadius = dp(22).toFloat()
-                        setStroke(dp(1), CARD_STROKE)
-                    }
-                    setPadding(dp(6), dp(14), dp(6), dp(12))
-                    setOnClickListener { onClick() }
+            menuWrap.addView(menuRow, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(72)
+            ))
+            var menuExpanded = -1
+            val menuSlots = ArrayList<FrameLayout>()
+            val menuCircles = ArrayList<FrameLayout>()
+            var menuPill: LinearLayout? = null
+            fun menuNavigate(item: HomeMenuItem) {
+                when (item) {
+                    HomeMenuItem.SEND -> openSend()
+                    HomeMenuItem.RECEIVE -> showReceive()
+                    HomeMenuItem.EXCHANGE -> showSwap()
+                    HomeMenuItem.ARTICLES ->
+                        showBrowserAt("https://orien.network/how-it-works/")
+                    HomeMenuItem.APPS -> showBrowser()
+                    HomeMenuItem.SETTINGS -> showSettings()
                 }
-                p.addView(TextView(this).apply {
-                    text = icon
-                    textSize = 24f
+            }
+            fun paintMenu() {
+                menuPill?.let { menuWrap.removeView(it) }
+                menuPill = null
+                HomeMenu.ITEMS.forEachIndexed { i, _ ->
+                    val open = i == menuExpanded
+                    menuCircles[i].background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(INSET)
+                        setStroke(dp(if (open) 2 else 1), if (open) ACCENT else CARD_STROKE)
+                    }
+                }
+                if (menuExpanded < 0) return
+                val item = HomeMenu.ITEMS[menuExpanded]
+                val pill = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(ACCENT)
+                        cornerRadius = dp(28).toFloat()
+                    }
+                    setPadding(dp(18), 0, dp(22), 0)
+                    contentDescription = tr(item.labelKey)
+                    isClickable = true
+                    setOnClickListener { menuNavigate(item) }
+                }
+                pill.addView(TextView(this).apply {
+                    text = item.glyph
+                    textSize = 21f
+                    setTextColor(ACCENT_INK)
+                    gravity = Gravity.CENTER
+                })
+                pill.addView(TextView(this).apply {
+                    text = tr(item.labelKey)
+                    textSize = 16f
+                    setTextColor(ACCENT_INK)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(dp(8), 0, 0, 0)
+                })
+                menuWrap.addView(pill, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, dp(56)
+                ).apply { topMargin = dp(8) })
+                menuPill = pill
+                // Position once the frame has been laid out:
+                // the pill starts at its button's left edge, or
+                // right-anchors when it would run off screen
+                // (HomeMenu.pillLeft). The row itself never
+                // moves, so nothing else is disturbed.
+                menuWrap.post {
+                    if (menuPill !== pill) return@post
+                    pill.measure(
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    )
+                    val slot = menuSlots[menuExpanded]
+                    val lp = pill.layoutParams as FrameLayout.LayoutParams
+                    lp.leftMargin = HomeMenu.pillLeft(
+                        slot.left, slot.width, pill.measuredWidth, menuWrap.width
+                    )
+                    pill.layoutParams = lp
+                }
+            }
+            HomeMenu.ITEMS.forEachIndexed { i, item ->
+                val slot = FrameLayout(this)
+                slot.contentDescription = tr(item.labelKey)
+                val circle = FrameLayout(this)
+                circle.addView(TextView(this).apply {
+                    text = item.glyph
+                    textSize = 22f
                     setTextColor(ACCENT)
                     gravity = Gravity.CENTER
-                })
-                p.addView(TextView(this).apply {
-                    text = label
-                    textSize = 15f
-                    setTextColor(PRIMARY)
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(4), 0, 0)
-                })
-                return p
-            }
-            // §23 touch pass: the three pills share ONE fixed
-            // height and equal weighted widths — identical,
-            // generous tap targets, none cramped or taller than
-            // its neighbours.
-            val actionLp = { middle: Boolean ->
-                LinearLayout.LayoutParams(0, dp(80), 1f).apply {
-                    if (middle) { leftMargin = dp(8); rightMargin = dp(8) }
+                }, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                slot.addView(circle, FrameLayout.LayoutParams(
+                    dp(56), dp(56)
+                ).apply { gravity = Gravity.CENTER })
+                slot.setOnClickListener {
+                    if (HomeMenu.navigates(menuExpanded, i)) menuNavigate(item)
+                    else {
+                        menuExpanded = i
+                        paintMenu()
+                    }
                 }
+                menuRow.addView(slot, LinearLayout.LayoutParams(0, dp(72), 1f))
+                menuSlots.add(slot)
+                menuCircles.add(circle)
             }
-            actions.addView(actionPill("↙", tr("receive")) { showReceive() }, actionLp(false))
-            actions.addView(actionPill("↗", tr("send")) { openSend() }, actionLp(true))
-            actions.addView(actionPill("⇄", tr("swap")) { showSwap() }, actionLp(false))
-            col.addView(actions)
+            col.addView(menuWrap, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(72)
+            ).apply { bottomMargin = dp(18) })
+            paintMenu()
             flexSpacer(col)
 
             // Market section (§23, the owner's layout order):
-            // directly under the Receive/Send/Swap pills and
-            // above the Orien asset row. §24: the header row's
+            // directly under the Home menu (§36; the Receive/
+            // Send/Swap pills before it) and above the Orien
+            // asset row. §24: the header row's
             // centred "Market" title is GONE on the owner's word
             // — the row is now just the two menus that flanked
             // it, Activity (left) and QR (right), rendered as

@@ -28,14 +28,19 @@ The wallet is a native Kotlin app whose cryptography and networking come from th
 - **10 themes** — Orien Purple, Dark, Light, Ocean Blue, Gold, Emerald, Sakura, Sunset, Maroon, Monochrome; applied instantly
 - **16 languages** — English, Bahasa Indonesia, Bahasa Melayu, 简体中文, Español, Português, हिन्दी, Tiếng Việt, ไทย, Русский, 日本語, 한국어, Türkçe, العربية, Français, Deutsch; applied instantly (Arabic strings are translated; layout stays LTR in this version)
 - **Currencies** — balances valued in 18 world currencies at the live board rate
+- **Home menu** — the official desktop wallet's new round-button menu under the balance: Send, Receive, Exchange, Articles, Apps, Settings. Tap a button to expand its label, tap the expanded pill to go
+- **Orien Network account** — sign in with email + code, edit your profile (name, bio, socials, profile picture and banner, who can message you), block list, sign out, delete account — one session shared with the swap board, as on desktop
+- **Wallet linking** — link a wallet to your Network profile with a proof payment of under 0.001 ORN (fee included), confirmed on a dedicated screen that shows the exact destination, amount, fee and total before anything is sent
+- **Referrals** — your invite code and link, apply a friend's code, and track claim progress: 7 ORN each side, up to 5 friends (mining itself happens in the desktop wallet — this app only reads referral state)
+- **Members in the address book** — people you view are saved as members with their verified Orien + Solana-devnet wallets; send to a person by name, block/report from their profile
 
 ## Download
 
-Grab the APK from **[Releases](../../releases)**. Current release: **v0.7.0**.
+Grab the APK from **[Releases](../../releases)**. Current release: **v0.9.0**.
 
 Verify what you downloaded:
 
-- SHA-256 of `orien-wallet-release-v070.apk`: `27b72e9dd6555e820ea0b4d488dd37de6aa8bc28f63479c2a7aa76f968549529`
+- SHA-256 of `orien-wallet-release-v090.apk`: `3acee365f6e1a4b8fa244085ace1806d8c7b2cd649397aee13b56de4e6edea77`
 - Signing certificate SHA-256 (must match on every release, so updates install in place):
   `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
 
@@ -44,7 +49,7 @@ Verify what you downloaded:
 Security work on this wallet is documented, not vibes:
 
 - **Audits** — three written reviews ship in this repo: [SECURITY-REVIEW.md](SECURITY-REVIEW.md), [SECURITY-REVIEW-2.md](SECURITY-REVIEW-2.md), [SECURITY-REVIEW-3.md](SECURITY-REVIEW-3.md). The full development protocol, including every security decision and its reasoning, is in [PROTOCOL.md](PROTOCOL.md).
-- **Secret scans** — every release APK is scanned before publication for any fragment of the real wallet phrases, fixture secrets, and the release keystore password (927 patterns over the raw APK and every zip entry). Result for every shipped release, including v0.7.0: **0 hits**. The published source tree has been scanned the same way.
+- **Secret scans** — every release APK is scanned before publication for any fragment of the real wallet phrases, fixture secrets, and the release keystore password (927 patterns over the raw APK and every zip entry). Result for every shipped release, including v0.9.0: **0 hits**. The published source tree has been scanned the same way.
 - **App hardening** — permissions are INTERNET + CAMERA only; `allowBackup=false`; all phrase screens use `FLAG_SECURE`; the WebView exposes **no JavaScript interface** to pages; the app contains **no logging calls** that could leak key material; wallet files live only in app-private storage.
 - **Release signing** — all releases are signed with one certificate (fingerprint above). An APK with a different fingerprint did not come from this project.
 
