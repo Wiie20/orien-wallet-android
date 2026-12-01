@@ -262,30 +262,26 @@ object OrienBridge {
     external fun nativeNetworkSignOut(dir: String): String
 
     // ---------------------------------------------------------------
-    // Built-in Solana account (§30, v0.6.0): one linked account per
-    // wallet directory, with its OWN BIP39 phrase (24 words, real
-    // checksum; SLIP-0010 m/44'/501'/0'/0') — a different scheme
-    // from the Orien phrase, never derived from it. The bridge
-    // holds the phrase and the key; Kotlin owns the Solana
-    // JSON-RPC (balances, blockhash, send) and hands the bridge
-    // the public inputs of a send. Error replies carry stable
-    // CODES ("invalid_phrase", "bad_checksum", "already_linked",
-    // "not_linked", "bad_address", "bad_blockhash", "bad_amount")
-    // that MainActivity maps through the string tables.
+    // Built-in Solana account (§30, v0.6.0; unified in §39,
+    // v0.9.4): the account is DERIVED from the wallet's Orien
+    // phrase, exactly as the desktop wallet derives it
+    // (Wallet::solana_secret) — one phrase, two addresses, no
+    // second phrase and no link step. The bridge derives the
+    // key from the stored wallet per call (it never crosses
+    // this boundary, and no phrase crosses it here at all);
+    // Kotlin owns the Solana JSON-RPC (balances, blockhash,
+    // send) and hands the bridge the public inputs of a send.
+    // Error replies carry stable CODES ("no_wallet",
+    // "wallet_sealed", "wallet_error", "bad_address",
+    // "bad_blockhash", "bad_amount") that MainActivity maps
+    // through the string tables. Reading the status also
+    // deletes any legacy §30 solana.json from the directory.
     // ---------------------------------------------------------------
 
-    /** {"ok":true,"linked":bool,"address"?} for this wallet. */
+    /** {"ok":true,"linked":bool,"address"?} for this wallet —
+     * linked exactly when an Orien wallet lives in the dir;
+     * the address is its derived Solana address. */
     external fun nativeSolanaStatus(dir: String): String
-
-    /** Create the linked account; reply carries "phrase" (once,
-     * for the FLAG_SECURE screen) + "address". */
-    external fun nativeSolanaCreate(dir: String): String
-
-    /** Restore the linked account from its 12/24-word phrase. */
-    external fun nativeSolanaRestore(dir: String, phrase: String): String
-
-    /** The linked account's phrase, for the FLAG_SECURE screen. */
-    external fun nativeSolanaPhrase(dir: String): String
 
     /** The USDC associated token account of any owner address. */
     external fun nativeSolanaUsdcAta(owner: String): String

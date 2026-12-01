@@ -53,6 +53,13 @@ package id.wiie.orienwallet
  * SOLANA, not to FIRST_RUN/WALLETS: linking is a per-wallet act
  * done from the account screen, never onboarding.
  *
+ * v0.9.4 (§39): the Solana account is unified with the Orien
+ * phrase (derived, desktop-identical), so the link family
+ * leaves the graph with the model it served: SOLANA_PHRASE,
+ * SOLANA_CONFIRM, SOLANA_RESTORE and SOLANA_VIEW_PHRASE are
+ * gone. SOLANA keeps its account screen, SOLANA_RECEIVE and
+ * the send chain, with the routing they always had.
+ *
  * v0.6.2 (§32): PIN and LOCK leave the graph with the PIN
  * feature (owner reversal — the app is no-lock again), and
  * ADDRESS_BOOK / ADDRESS_EDIT leave with the address book.
@@ -90,8 +97,8 @@ enum class Screen {
     SWAP, SWAP_DETAIL, SWAP_POST_SELL, SWAP_POST_BUY, SWAP_TAKE,
     SWAP_MANUAL_SELL, SWAP_MANUAL_BUY, BOARD_SIGNIN, MARKET,
     WALLETS, WALLET_EDIT, WALLET_REMOVE, BROWSER, CURRENCY, QR, THEME, LANGUAGE,
-    SOLANA, SOLANA_PHRASE, SOLANA_CONFIRM, SOLANA_RESTORE, SOLANA_RECEIVE,
-    SOLANA_SEND, SOLANA_SEND_CONFIRM, SOLANA_SEND_RESULT, SOLANA_VIEW_PHRASE,
+    SOLANA, SOLANA_RECEIVE,
+    SOLANA_SEND, SOLANA_SEND_CONFIRM, SOLANA_SEND_RESULT,
     PIN, LOCK,
     ADDRESS_BOOK, ADDRESS_EDIT, EXPLORER, EXPLORER_DETAIL,
     NETWORK_ACCOUNT, NETWORK_SIGNIN, NETWORK_EDIT, NETWORK_LINK_CONFIRM,
@@ -138,11 +145,10 @@ object NavGraph {
             // from Settings, returns Home — its §20 routing.
             Screen.ADDRESS_BOOK -> if (bookPicker) Screen.SEND else Screen.HOME
             Screen.ADDRESS_EDIT -> Screen.ADDRESS_BOOK
-            // Solana (§30): the account screen's family.
-            Screen.SOLANA_PHRASE, Screen.SOLANA_RESTORE, Screen.SOLANA_RECEIVE,
-            Screen.SOLANA_SEND, Screen.SOLANA_VIEW_PHRASE,
+            // Solana (§30; the link family left in §39): the
+            // account screen's family.
+            Screen.SOLANA_RECEIVE, Screen.SOLANA_SEND,
             Screen.SOLANA_SEND_RESULT -> Screen.SOLANA
-            Screen.SOLANA_CONFIRM -> Screen.SOLANA_PHRASE
             Screen.SOLANA_SEND_CONFIRM -> Screen.SOLANA_SEND
             // Send flow.
             Screen.SEND_CONFIRM -> Screen.SEND

@@ -496,16 +496,14 @@ class MainActivity : Activity() {
      * (§23): set before opening Send, consumed by its build. */
     private var sendPrefill: String? = null
 
-    // Built-in Solana account state (§30, v0.6.0): the ACTIVE
-    // wallet's linked Solana address (null = none linked, or not
-    // read yet this session — the Solana screen and the Home row
-    // read the bridge status on build), the create flow's phrase
-    // in flight (mirrors pendingPhrase), and the send flow's
-    // fields and reviewed quote. All of it is per-wallet state:
-    // resetWalletScopedState clears it on a switch.
+    // Built-in Solana account state (§30, v0.6.0; unified in
+    // §39, v0.9.4): the ACTIVE wallet's derived Solana address
+    // (null = not read yet this session — the Solana screen and
+    // the Home row read the bridge status on build), and the
+    // send flow's fields and reviewed quote. All of it is
+    // per-wallet state: resetWalletScopedState clears it on a
+    // switch.
     private var solanaAddress: String? = null
-    private var pendingSolanaPhrase: String? = null
-    private var solanaConfirmIndices: List<Int> = emptyList()
     private var homeSolBalance: TextView? = null
     private var homeSolFiat: TextView? = null
     private var homeSolSub: TextView? = null
@@ -949,8 +947,9 @@ class MainActivity : Activity() {
         swapDetailId = null
         takeOfferJson = null
         swapDetailPaintedKey = null
-        // §30: the Solana link belongs to the wallet too — the
-        // next wallet reads its own status on demand.
+        // §30/§39: the Solana account belongs to the wallet
+        // too — the next wallet reads its own derived status on
+        // demand.
         solanaAddress = null
         solSendQuote = null
         solSendResultSig = null
@@ -1285,16 +1284,11 @@ class MainActivity : Activity() {
             Screen.LANGUAGE -> showLanguage()
             Screen.QR -> showQr()
             Screen.SOLANA -> showSolana()
-            Screen.SOLANA_PHRASE ->
-                if (pendingSolanaPhrase != null) showSolanaPhrase() else showSolana()
-            Screen.SOLANA_CONFIRM -> showSolanaConfirmPhrase()
-            Screen.SOLANA_RESTORE -> showSolanaRestore()
             Screen.SOLANA_RECEIVE -> showSolanaReceive()
             Screen.SOLANA_SEND -> showSolanaSend()
             Screen.SOLANA_SEND_CONFIRM ->
                 if (solSendQuote != null) showSolanaSendConfirm() else showSolanaSend()
             Screen.SOLANA_SEND_RESULT -> showSolana()
-            Screen.SOLANA_VIEW_PHRASE -> showSolanaViewPhrase()
             Screen.PIN -> showPin()
             Screen.LOCK -> showLock()
             Screen.ADDRESS_BOOK -> showAddressBook()
@@ -3679,14 +3673,16 @@ class MainActivity : Activity() {
             ornRow.addView(ornValues)
             assets.addView(ornRow)
 
-            // The Solana row (§30, v0.6.0): the desktop-parity
-            // slot the asset list always promised. It shows the
-            // ACTIVE wallet's linked Solana account — its SOL
-            // balance and the account's total fiat value — or,
-            // when no account is linked, an invitation to link
-            // one. Tapping opens the Solana screen either way.
-            // Painted cache-first like everything on Home; the
-            // fetch below repaints it in place.
+            // The Solana row (§30, v0.6.0; unified in §39,
+            // v0.9.4): the desktop-parity slot the asset list
+            // always promised. It shows the ACTIVE wallet's
+            // derived Solana account — its SOL balance and the
+            // account's total fiat value. Since §39 the account
+            // always exists (it is derived from the wallet's
+            // phrase), so the row never invites a link any more.
+            // Tapping opens the Solana screen. Painted
+            // cache-first like everything on Home; the fetch
+            // below repaints it in place.
             assets.addView(View(this).apply {
                 setBackgroundColor(CARD_STROKE)
             }, LinearLayout.LayoutParams(
@@ -3721,7 +3717,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             })
             homeSolSub = TextView(this).apply {
-                text = tr("sol_link_cta")
+                text = ""
                 textSize = 14f
                 setTextColor(MUTED)
                 typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
@@ -9317,12 +9313,13 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ solana (§30)
 
-    /** Bridge Solana error CODES → localized lines. */
+    /** Bridge Solana error CODES → localized lines. Since §39
+     * the bridge's Solana errors are the wallet-load codes
+     * (no_wallet / wallet_sealed / wallet_error) and the send
+     * input codes (bad_address / bad_amount); everything maps
+     * through the generic line except the two input codes,
+     * which the send screens show verbatim. */
     private fun solErrorText(code: String?): String = when (code) {
-        "invalid_phrase" -> tr("sol_err_invalid_phrase")
-        "bad_checksum" -> tr("sol_err_bad_checksum")
-        "already_linked" -> tr("sol_err_already_linked")
-        "not_linked" -> tr("sol_err_not_linked")
         "bad_address" -> tr("sol_err_bad_address")
         "bad_amount" -> tr("sol_err_bad_amount")
         else -> tr("sol_err_generic")
@@ -9408,12 +9405,16 @@ class MainActivity : Activity() {
         return "≈ ${fiatFromUsd(totalUsd)}"
     }
 
-    /** Paint the Home Solana row from the per-wallet cache. */
+    /** Paint the Home Solana row from the per-wallet cache.
+     * Since §39 every wallet HAS its derived Solana account, so
+     * a cache without the account is only the not-yet-fetched
+     * state: the row waits quietly (no link invitation — there
+     * is nothing left to link) until fetchSolanaHome lands. */
     private fun paintHomeSol() {
         val sub = homeSolSub ?: return
         val cached = cachedSolana()
         if (cached == null || !cached.optBoolean("linked")) {
-            setTextIfChanged(sub, tr("sol_link_cta"))
+            setTextIfChanged(sub, "")
             setTextIfChanged(homeSolBalance, "—")
             setTextIfChanged(homeSolFiat, "")
             return
@@ -9462,9 +9463,14 @@ class MainActivity : Activity() {
         }
     }
 
-    /** The Solana account screen: status first (cache-free — the
-     * bridge read is a local file), then the linked paint with
-     * its own balance refresh, or the link invitation. */
+    /** The Solana account screen: status first (cache-free —
+     * the bridge derives the address from the wallet file on
+     * every read), then the account paint with its own balance
+     * refresh. Since §39 the account is the wallet's derived
+     * one and always exists while the wallet does, so there is
+     * no link invitation and no create/restore flow any more;
+     * a status that does not resolve to the account paints the
+     * generic error line. */
     private fun showSolana() {
         show(Screen.SOLANA, secure = false) { col ->
             title(col, tr("sol_title"))
@@ -9481,7 +9487,7 @@ class MainActivity : Activity() {
                         body(slot, solErrorText(status.optString("error")), SECONDARY, 16f)
                     !status.optBoolean("linked") -> {
                         solanaAddress = null
-                        paintSolanaNotLinked(slot)
+                        body(slot, tr("sol_err_generic"), SECONDARY, 16f)
                     }
                     else -> {
                         val address = status.optString("address")
@@ -9493,25 +9499,21 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun paintSolanaNotLinked(slot: LinearLayout) {
-        body(slot, tr("sol_not_linked_body"), SECONDARY, 15.5f)
-        button(slot, tr("sol_create"), filled = true) { btn ->
-            busyButton(btn, { parse(OrienBridge.nativeSolanaCreate(dir())) }) { result ->
-                if (result.optBoolean("ok")) {
-                    pendingSolanaPhrase = result.optString("phrase")
-                    solanaAddress = result.optString("address")
-                    solanaConfirmIndices = emptyList()
-                    showSolanaPhrase()
-                } else {
-                    toast(solErrorText(result.optString("error")))
-                }
-            }
-        }
-        button(slot, tr("sol_restore")) { showSolanaRestore() }
-    }
-
     private fun paintSolanaLinked(slot: LinearLayout, address: String) {
         val c = card(slot)
+        // §39 (v0.9.4): the account card carries the REAL Solana
+        // logo (res/drawable/solana_logo.xml, the §38 asset) at
+        // the address's left — the same mark Home's coin row
+        // shows, so the account reads as Solana's own everywhere
+        // it appears.
+        val addrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        addrRow.addView(ImageView(this).apply {
+            setImageResource(R.drawable.solana_logo)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(10) })
         val addrView = TextView(this).apply {
             text = address
             textSize = 15f
@@ -9523,7 +9525,10 @@ class MainActivity : Activity() {
             }
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        c.addView(addrView, LinearLayout.LayoutParams(
+        addrRow.addView(addrView, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        c.addView(addrRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(12) })
         buttonRow(c,
@@ -9570,6 +9575,12 @@ class MainActivity : Activity() {
             }
         }
         refreshSolanaScreenBalances(address)
+        // §39: the honest note — this account is derived from
+        // the wallet's Orien phrase (the same words restore
+        // both, here and on desktop); there is no separate
+        // Solana phrase to show, so the §30 show-phrase button
+        // is gone with the flow it belonged to.
+        body(slot, tr("sol_derived_body"), MUTED, 14.5f)
         button(slot, tr("receive"), filled = true) { showSolanaReceive() }
         button(slot, tr("send")) {
             solSendAssetUsdc = false
@@ -9577,7 +9588,6 @@ class MainActivity : Activity() {
             solSendAmountText = ""
             showSolanaSend()
         }
-        button(slot, tr("sol_show_phrase")) { showSolanaViewPhrase() }
     }
 
     private fun paintSolanaBalanceLines(balances: JSONObject) {
@@ -9599,146 +9609,6 @@ class MainActivity : Activity() {
                 .put("linked", true).put("address", address)
             prefs().edit().putString(wkey("solbal"), stored.toString()).apply()
             paintSolanaBalanceLines(balances)
-        }
-    }
-
-    /** The create flow's phrase screen (FLAG_SECURE), mirroring
-     * the Orien one — but its own title and warning: these words
-     * are a different scheme from the Orien phrase. */
-    private fun showSolanaPhrase() {
-        val words = (pendingSolanaPhrase ?: "").split(" ").filter { it.isNotEmpty() }
-        show(Screen.SOLANA_PHRASE, secure = true) { col ->
-            title(col, tr("sol_phrase_title"))
-            body(col, trf("sol_phrase_warn", words.size))
-            val c = card(col)
-            phraseGrid(c, words)
-            button(col, tr("copy_phrase"), filled = false) {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(
-                    ClipData.newPlainText("Solana recovery phrase", pendingSolanaPhrase ?: "")
-                )
-                toast(tr("phrase_copied"))
-            }
-            button(col, tr("written_down"), filled = true) { showSolanaConfirmPhrase() }
-        }
-    }
-
-    private fun showSolanaConfirmPhrase() {
-        val words = (pendingSolanaPhrase ?: "").split(" ").filter { it.isNotEmpty() }
-        if (words.size != 24) {
-            showSolana()
-            return
-        }
-        if (solanaConfirmIndices.isEmpty()) {
-            solanaConfirmIndices = (0..23).shuffled().take(3).sorted()
-        }
-        show(Screen.SOLANA_CONFIRM, secure = true) { col ->
-            title(col, tr("confirm_title"))
-            body(col, tr("confirm_body"))
-            val fields = solanaConfirmIndices.map { index ->
-                body(col, trf("word_n", index + 1), PRIMARY, 16f)
-                textField(col, trf("word_hint", index + 1),
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-            }
-            val error = errorLabel(col)
-            button(col, tr("confirm"), filled = true) {
-                val typed = fields.map { it.text.toString().trim().lowercase() }
-                val expected = solanaConfirmIndices.map { words[it] }
-                if (typed == expected) {
-                    pendingSolanaPhrase = null
-                    solanaConfirmIndices = emptyList()
-                    showSolana()
-                } else {
-                    error.text = tr("words_mismatch")
-                }
-            }
-        }
-    }
-
-    /** Restore the linked account from its BIP39 phrase
-     * (FLAG_SECURE, like the Orien restore): 12 or 24 words,
-     * validated — words AND checksum — by the bridge. */
-    private fun showSolanaRestore() {
-        show(Screen.SOLANA_RESTORE, secure = true) { col ->
-            title(col, tr("sol_restore"))
-            body(col, tr("sol_restore_body"))
-            val phraseField = EditText(this).apply {
-                hint = tr("restore_hint")
-                inputType = InputType.TYPE_CLASS_TEXT or
-                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-                minLines = 3
-                setTextColor(PRIMARY)
-                setHintTextColor(MUTED)
-                background = GradientDrawable().apply {
-                    setColor(INSET)
-                    cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), CARD_STROKE)
-                }
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                setOnLongClickListener { true }
-                customSelectionActionModeCallback = object : ActionMode.Callback {
-                    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
-                    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
-                    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
-                    override fun onDestroyActionMode(mode: ActionMode?) {}
-                }
-            }
-            col.addView(phraseField, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) })
-            val error = errorLabel(col)
-            button(col, tr("sol_restore"), filled = true) { btn ->
-                val phrase = phraseField.text.toString()
-                val count = phrase.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
-                if (count != 12 && count != 24) {
-                    error.text = tr("sol_phrase_count")
-                } else {
-                    busyButton(btn, { parse(OrienBridge.nativeSolanaRestore(dir(), phrase)) }) { result ->
-                        if (result.optBoolean("ok")) {
-                            solanaAddress = result.optString("address")
-                            showSolana()
-                        } else {
-                            error.text = solErrorText(result.optString("error"))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /** The linked account's phrase (FLAG_SECURE), from Settings'
-     * Solana area — the Solana screen's own button lands here. */
-    private fun showSolanaViewPhrase() {
-        show(Screen.SOLANA_VIEW_PHRASE, secure = true) { col ->
-            title(col, tr("sol_view_phrase_title"))
-            val entry = walletEntries.firstOrNull { it.id == activeWalletId }
-            body(col, trf("sol_view_phrase_body", entry?.label ?: ""))
-            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(slot)
-            var loadedPhrase: String? = null
-            background({ parse(OrienBridge.nativeSolanaPhrase(dir())) }) { result ->
-                if (screen != Screen.SOLANA_VIEW_PHRASE) return@background
-                if (result.optBoolean("ok")) {
-                    loadedPhrase = result.optString("phrase")
-                    val words = result.optString("phrase").split(" ").filter { it.isNotEmpty() }
-                    val c = card(slot)
-                    phraseGrid(c, words)
-                } else {
-                    body(slot, solErrorText(result.optString("error")), SECONDARY, 16f)
-                }
-            }
-            button(col, tr("copy_phrase"), filled = false) {
-                val phrase = loadedPhrase
-                if (phrase.isNullOrEmpty()) {
-                    toast(tr("phrase_loading"))
-                } else {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Solana recovery phrase", phrase))
-                    toast(tr("phrase_copied"))
-                }
-            }
         }
     }
 

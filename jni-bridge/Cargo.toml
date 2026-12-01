@@ -29,10 +29,11 @@ ureq = { version = "2", features = ["json"] }
 # The swap crate's Orien trait speaks anyhow; the bridge's side of
 # it (BridgeOrien) returns anyhow results at that boundary only.
 anyhow = "1"
-# Built-in Solana account (§30): BIP39 + SLIP-0010 + Ed25519 + legacy
-# transaction building, hand-rolled over these primitives — the same
-# no-solana-sdk stance orien-swap takes. All are already in this
-# tree's lock (orien-swap / the bitcoin stack pull them in).
+# Built-in Solana account (§30; the desktop-derived key since §39):
+# Ed25519 + legacy transaction building, hand-rolled over these
+# primitives — the same no-solana-sdk stance orien-swap takes. All
+# are already in this tree's lock (orien-swap / the bitcoin stack
+# pull them in).
 ed25519-dalek = "2"
 curve25519-dalek = "4"
 bs58 = "0.5"

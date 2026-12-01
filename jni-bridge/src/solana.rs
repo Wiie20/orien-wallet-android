@@ -1,51 +1,61 @@
-//! Built-in Solana account (PROTOCOL.md §30, v0.6.0).
+//! Built-in Solana account (PROTOCOL.md §30, v0.6.0; §39, v0.9.4).
 //!
-//! Each Orien wallet directory may hold ONE linked Solana account,
-//! stored in `solana.json` in that directory. The account has its
-//! OWN BIP39 phrase — 24 words with a real BIP39 checksum — and its
-//! key is the SLIP-0010 Ed25519 key at m/44'/501'/0'/0', the
-//! Phantom/Solflare standard path. This is deliberately NOT the
-//! desktop wallet's model (a Solana key derived from the Orien
-//! phrase via `Wallet::solana_secret()`): the owner's Android
-//! wallet keeps the two phrases separate schemes, and nothing here
-//! ever derives one chain's key from the other chain's phrase. The
-//! Orien phrase is not BIP39 (it borrows the wordlist only); this
-//! module's phrase IS BIP39, seed and all.
+//! v0.9.4 UNIFIES the Solana account with the Orien wallet, on the
+//! owner's order (1 Dec 2026 22:54 WIB: "Bikin SOL 1 paket sama
+//! Orien. Jadi tambah/import phrase, dapet 2 address langsung
+//! Orien & SOL."): the account is DERIVED from the wallet's own
+//! Orien phrase, exactly as the official desktop wallet derives
+//! it — `Wallet::solana_secret()` =
+//! `blake3::derive_key("orien wallet solana 2026-11-16 ed25519",
+//! seed)` over the account seed (`phrase::account_seed(master,
+//! 1)`), the 32-byte result read as an Ed25519 secret. Creating
+//! or restoring an Orien wallet therefore yields its Solana
+//! address at the same moment, and the same phrase restores the
+//! same Solana address here and on the desktop. There is no
+//! second phrase, no link step, and nothing Solana-shaped is
+//! stored: the key is re-derived from the loaded wallet per call
+//! and zeroized on drop.
+//!
+//! This REPLACES the §30 model (a separate BIP39 phrase per
+//! wallet in `solana.json`, SLIP-0010 m/44'/501'/0'/0'), which
+//! the owner cancelled the same evening. The legacy store is
+//! REMOVED, not migrated (owner's order, 22:57 WIB: "Hapus aja
+//! sol yg lama. Ga ada isinya juga" — the one legacy account in
+//! the field was empty): `solana.json` is never read, and every
+//! status / build call deletes it from the wallet directory on
+//! sight, so an upgraded phone drops the old account outright
+//! and the derived account is the only Solana account.
 //!
 //! What lives here:
-//! - BIP39 generate / validate (the wordlist is the upstream
-//!   `words.txt`, verified byte-identical to the official BIP39
-//!   English list — see the tests and §30);
-//! - the seed (PBKDF2-HMAC-SHA512, hand-rolled over `sha2`) and
-//!   SLIP-0010 hardened derivation;
-//! - Ed25519 signing (ed25519-dalek) and legacy Solana transaction
-//!   construction for SOL transfers and USDC (SPL) transfers,
-//!   including associated-token-account derivation (PDA) and the
-//!   idempotent create-ATA instruction;
-//! - the `solana.json` store (written with the same
-//!   `write_replacing` the swap store uses: atomic, mode 0600).
+//! - the derived key + address (from the upstream `Wallet`,
+//!   loaded per call through `core::load_wallet` — the same
+//!   sanctioned read `core::phrase_for_dir` uses);
+//! - Ed25519 signing (ed25519-dalek) and legacy Solana
+//!   transaction construction for SOL transfers and USDC (SPL)
+//!   transfers, including associated-token-account derivation
+//!   (PDA) and the idempotent create-ATA instruction — all
+//!   unchanged from §30.
 //!
 //! What does NOT live here: networking. Kotlin talks Solana
-//! JSON-RPC over HTTPS itself (balances, blockhash, send) and hands
-//! this module the public inputs (recipient, amount, blockhash);
-//! the module builds and signs, and returns the base64 transaction.
-//! The signing key never leaves this module: it is re-derived from
-//! the stored phrase per call and zeroized on drop. The phrase
-//! crosses the JNI boundary only on the create / show-phrase paths,
-//! for FLAG_SECURE screens, exactly like the Orien phrase.
+//! JSON-RPC over HTTPS itself (balances, blockhash, send) and
+//! hands this module the public inputs (recipient, amount,
+//! blockhash); the module builds and signs, and returns the
+//! base64 transaction. The signing key never leaves this module.
+//! No phrase crosses the JNI boundary in this module at all any
+//! more: the Orien phrase stays on its own §17 paths.
 //!
 //! Storage posture is the owner's standing no-lock design (§17):
-//! `solana.json` is unsealed in the app-private wallet directory.
-//! The v0.6.0 PIN is a UI gate only and changes nothing here.
+//! the wallet file is unsealed in the app-private wallet
+//! directory, and the derived Solana key inherits exactly that
+//! posture — one paper (the Orien phrase) now controls both
+//! assets, which the create/restore warnings state plainly.
 //!
-//! Error strings from this module are stable CODES ("invalid_phrase",
-//! "bad_checksum", "already_linked", "not_linked", "bad_address",
-//! "bad_blockhash", "bad_amount", "store_error", "rng_error") —
-//! Kotlin maps them to localized text through the string tables.
+//! Error strings from this module are stable CODES
+//! ("no_wallet", "wallet_sealed", "wallet_error", "bad_address",
+//! "bad_blockhash", "bad_amount") — Kotlin maps them to
+//! localized text through the string tables.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use base64ct::{Base64, Encoding};
 use curve25519_dalek::edwards::CompressedEdwardsY;
@@ -53,22 +63,21 @@ use ed25519_dalek::{Signer, SigningKey};
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jstring};
 use jni::JNIEnv;
-use orien_net::store::write_replacing;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256, Sha512};
+use orien_net::keys::Wallet;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::core;
 use crate::{dir_arg, err_json, input, jni_json, ok_json};
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/// The store file's name inside one wallet's directory.
-pub const SOLANA_FILE: &str = "solana.json";
-
-/// The derivation path's account chain: m/44'/501'/0'/0'.
-pub const DERIVATION_PATH: [u32; 4] = [44, 501, 0, 0];
+/// The LEGACY store file's name inside one wallet's directory
+/// (§30's separate-phrase account). Never read since v0.9.4;
+/// deleted on sight by [`remove_legacy_store`].
+pub const LEGACY_FILE: &str = "solana.json";
 
 /// USDC on Solana mainnet (Circle), 6 decimals.
 pub const USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -85,212 +94,83 @@ pub const FEE_LAMPORTS: u64 = 5_000;
 pub const ATA_RENT_LAMPORTS: u64 = 2_039_280;
 
 // ---------------------------------------------------------------------------
-// BIP39 (wordlist = the upstream words.txt, verified = BIP39 English)
+// The derived account: the wallet's own Solana key (desktop model)
 // ---------------------------------------------------------------------------
 
-static WORDLIST_TEXT: &str = include_str!("../../orien-src/crates/net/src/words.txt");
-
-fn wordlist() -> &'static Vec<&'static str> {
-    static LIST: OnceLock<Vec<&'static str>> = OnceLock::new();
-    LIST.get_or_init(|| WORDLIST_TEXT.lines().map(|w| w.trim()).filter(|w| !w.is_empty()).collect())
+/// The wallet's Solana secret, derived by the upstream library
+/// exactly as the desktop derives it (`Wallet::solana_secret`).
+/// Zeroized on drop by the callers that materialize a key.
+pub fn derived_secret(wallet: &Wallet) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(wallet.solana_secret())
 }
 
-fn word_index() -> &'static HashMap<&'static str, u16> {
-    static MAP: OnceLock<HashMap<&'static str, u16>> = OnceLock::new();
-    MAP.get_or_init(|| wordlist().iter().enumerate().map(|(i, w)| (*w, i as u16)).collect())
-}
-
-/// Mnemonic sentence for 16..=32 bytes of entropy (steps of 4).
-pub fn mnemonic_from_entropy(entropy: &[u8]) -> Result<String, String> {
-    if entropy.len() < 16 || entropy.len() > 32 || entropy.len() % 4 != 0 {
-        return Err("bad_entropy".into());
-    }
-    let checksum_bits = entropy.len() / 4; // ENT/32
-    let hash = Sha256::digest(entropy);
-    // Bit stream: entropy bytes, then the first checksum_bits of the hash.
-    let mut bits: Vec<bool> = Vec::with_capacity(entropy.len() * 8 + checksum_bits);
-    for byte in entropy {
-        for i in (0..8).rev() {
-            bits.push((byte >> i) & 1 == 1);
-        }
-    }
-    for i in 0..checksum_bits {
-        bits.push((hash[i / 8] >> (7 - (i % 8))) & 1 == 1);
-    }
-    let words = wordlist();
-    let mut out = Vec::with_capacity(bits.len() / 11);
-    for chunk in bits.chunks(11) {
-        let mut idx: u16 = 0;
-        for bit in chunk {
-            idx = (idx << 1) | u16::from(*bit);
-        }
-        out.push(words[idx as usize]);
-    }
-    Ok(out.join(" "))
-}
-
-/// The entropy a phrase encodes, with its checksum VERIFIED. Word
-/// count must be 12/15/18/21/24; every word must be in the list.
-pub fn entropy_from_mnemonic(phrase: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-    let words: Vec<&str> = phrase.split_whitespace().collect();
-    if !matches!(words.len(), 12 | 15 | 18 | 21 | 24) {
-        return Err("invalid_phrase".into());
-    }
-    let index = word_index();
-    let mut bits: Vec<bool> = Vec::with_capacity(words.len() * 11);
-    for word in &words {
-        let Some(&idx) = index.get(word.to_lowercase().as_str()) else {
-            return Err("invalid_phrase".into());
-        };
-        for i in (0..11).rev() {
-            bits.push((idx >> i) & 1 == 1);
-        }
-    }
-    let total = bits.len();
-    let checksum_bits = total / 33;
-    let entropy_bits = total - checksum_bits;
-    let mut entropy = Zeroizing::new(vec![0u8; entropy_bits / 8]);
-    for (i, bit) in bits[..entropy_bits].iter().enumerate() {
-        if *bit {
-            entropy[i / 8] |= 1 << (7 - (i % 8));
-        }
-    }
-    let hash = Sha256::digest(&entropy[..]);
-    for i in 0..checksum_bits {
-        let expected = (hash[i / 8] >> (7 - (i % 8))) & 1 == 1;
-        if bits[entropy_bits + i] != expected {
-            return Err("bad_checksum".into());
-        }
-    }
-    Ok(entropy)
-}
-
-/// Normalize a user-typed phrase to the canonical sentence form
-/// (lowercase, single spaces) the seed derivation consumes.
-fn normalize_phrase(phrase: &str) -> String {
-    phrase.split_whitespace().map(|w| w.to_lowercase()).collect::<Vec<_>>().join(" ")
-}
-
-// ---------------------------------------------------------------------------
-// HMAC-SHA512 + PBKDF2 (hand-rolled over sha2; both are textbook)
-// ---------------------------------------------------------------------------
-
-fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64] {
-    const BLOCK: usize = 128;
-    let mut key_block = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        let hashed = Sha512::digest(key);
-        key_block[..64].copy_from_slice(&hashed);
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Sha512::new();
-    inner.update(key_block.iter().map(|b| b ^ 0x36).collect::<Vec<u8>>());
-    inner.update(data);
-    let inner_hash = inner.finalize();
-    let mut outer = Sha512::new();
-    outer.update(key_block.iter().map(|b| b ^ 0x5c).collect::<Vec<u8>>());
-    outer.update(inner_hash);
-    let mut out = [0u8; 64];
-    out.copy_from_slice(&outer.finalize());
-    out
-}
-
-fn pbkdf2_hmac_sha512(password: &[u8], salt: &[u8], iterations: u32, out: &mut [u8]) {
-    let mut block_index: u32 = 1;
-    let mut written = 0;
-    while written < out.len() {
-        let mut first = salt.to_vec();
-        first.extend_from_slice(&block_index.to_be_bytes());
-        let mut u = hmac_sha512(password, &first);
-        let mut t = u;
-        for _ in 1..iterations {
-            u = hmac_sha512(password, &u);
-            for i in 0..64 {
-                t[i] ^= u[i];
-            }
-        }
-        let take = (out.len() - written).min(64);
-        out[written..written + take].copy_from_slice(&t[..take]);
-        written += take;
-        block_index += 1;
-    }
-}
-
-/// The BIP39 seed: PBKDF2-HMAC-SHA512, 2048 rounds, salt
-/// "mnemonic" + passphrase (this wallet always uses "").
-pub fn seed_from_mnemonic(phrase: &str) -> Zeroizing<[u8; 64]> {
-    let normalized = normalize_phrase(phrase);
-    let mut seed = Zeroizing::new([0u8; 64]);
-    pbkdf2_hmac_sha512(normalized.as_bytes(), b"mnemonic", 2048, &mut seed[..]);
-    seed
-}
-
-// ---------------------------------------------------------------------------
-// SLIP-0010 Ed25519 derivation (hardened only — Ed25519 has no other kind)
-// ---------------------------------------------------------------------------
-
-fn slip10_master(seed: &[u8]) -> ([u8; 32], [u8; 32]) {
-    let i = hmac_sha512(b"ed25519 seed", seed);
-    let mut k = [0u8; 32];
-    let mut c = [0u8; 32];
-    k.copy_from_slice(&i[..32]);
-    c.copy_from_slice(&i[32..]);
-    (k, c)
-}
-
-fn slip10_child(k: &[u8; 32], c: &[u8; 32], index: u32) -> ([u8; 32], [u8; 32]) {
-    let mut data = Vec::with_capacity(37);
-    data.push(0u8);
-    data.extend_from_slice(k);
-    data.extend_from_slice(&(index | 0x8000_0000).to_be_bytes());
-    let i = hmac_sha512(c, &data);
-    let mut nk = [0u8; 32];
-    let mut nc = [0u8; 32];
-    nk.copy_from_slice(&i[..32]);
-    nc.copy_from_slice(&i[32..]);
-    (nk, nc)
-}
-
-/// The account key at m/44'/501'/0'/0' for a BIP39 seed.
-pub fn derive_account_key(seed: &[u8]) -> Zeroizing<[u8; 32]> {
-    let (mut k, mut c) = slip10_master(seed);
-    for index in DERIVATION_PATH {
-        let (nk, nc) = slip10_child(&k, &c, index);
-        k = nk;
-        c = nc;
-    }
-    Zeroizing::new(k)
-}
-
-// ---------------------------------------------------------------------------
-// Keys and addresses
-// ---------------------------------------------------------------------------
-
-fn signing_key_for_phrase(phrase: &str) -> Result<SigningKey, String> {
-    // Validate first: a stored phrase that no longer parses must
-    // fail loudly here, never derive a different account quietly.
-    entropy_from_mnemonic(phrase)?;
-    let seed = seed_from_mnemonic(phrase);
-    let key = derive_account_key(&seed[..]);
-    Ok(SigningKey::from_bytes(&key))
+/// The signing key of the wallet's derived Solana account.
+pub fn derived_key(wallet: &Wallet) -> SigningKey {
+    let secret = derived_secret(wallet);
+    SigningKey::from_bytes(&secret)
 }
 
 fn address_of(key: &SigningKey) -> String {
     bs58::encode(key.verifying_key().to_bytes()).into_string()
 }
 
-/// Generate a fresh 24-word BIP39 phrase (256 bits of OS entropy).
-pub fn generate_phrase() -> Result<Zeroizing<String>, String> {
-    let mut entropy = [0u8; 32];
-    getrandom::getrandom(&mut entropy).map_err(|_| "rng_error".to_string())?;
-    Ok(Zeroizing::new(mnemonic_from_entropy(&entropy)?))
+/// The Solana address of the wallet's derived account — the same
+/// address the desktop wallet shows for this Orien wallet.
+pub fn derived_address(wallet: &Wallet) -> String {
+    address_of(&derived_key(wallet))
 }
 
-/// The Solana address a phrase controls (validates the phrase).
-pub fn address_for_phrase(phrase: &str) -> Result<String, String> {
-    Ok(address_of(&signing_key_for_phrase(phrase)?))
+/// Delete the legacy §30 store (`solana.json`) from a wallet
+/// directory, best effort: the separate-phrase account is removed
+/// on the owner's order, never read and never carried. A file
+/// that cannot be removed must not wedge the wallet — the next
+/// call tries again.
+pub fn remove_legacy_store(dir: &Path) {
+    let path: PathBuf = dir.join(LEGACY_FILE);
+    if path.is_file() {
+        let _ = std::fs::remove_file(path);
+    }
 }
+
+/// Load the wallet stored in `dir` (the sanctioned upstream read)
+/// and materialize its derived Solana signing key. Load failures
+/// collapse to stable codes: a directory with no wallet file is
+/// "no_wallet", a still-sealed v0.2.0 file is "wallet_sealed",
+/// anything else is "wallet_error".
+fn load_derived_key(dir: &Path) -> Result<SigningKey, String> {
+    remove_legacy_store(dir);
+    if !core::has_wallet(dir) {
+        return Err("no_wallet".to_string());
+    }
+    let wallet = core::load_wallet(dir).map_err(|e| {
+        if e.contains("sealed") {
+            "wallet_sealed".to_string()
+        } else if e.contains("no wallet") {
+            "no_wallet".to_string()
+        } else {
+            "wallet_error".to_string()
+        }
+    })?;
+    Ok(derived_key(&wallet))
+}
+
+/// (linked, address) for a wallet directory — public data only.
+/// "linked" now means exactly "an Orien wallet lives here": its
+/// derived Solana account exists from the wallet's first moment.
+/// A directory with no wallet file is (false, None); a wallet
+/// that cannot be opened is an error, never a silent "unlinked".
+pub fn status(dir: &Path) -> Result<(bool, Option<String>), String> {
+    remove_legacy_store(dir);
+    if !core::has_wallet(dir) {
+        return Ok((false, None));
+    }
+    let key = load_derived_key(dir)?;
+    Ok((true, Some(address_of(&key))))
+}
+
+// ---------------------------------------------------------------------------
+// Keys and addresses
+// ---------------------------------------------------------------------------
 
 /// Decode a base58 Solana public key; exactly 32 bytes or an error.
 pub fn decode_pubkey(text: &str) -> Result<[u8; 32], String> {
@@ -514,49 +394,14 @@ fn build_usdc_transfer(
 }
 
 // ---------------------------------------------------------------------------
-// The store: one linked account per wallet directory
-// ---------------------------------------------------------------------------
-
-#[derive(Serialize, Deserialize)]
-struct StoredSolana {
-    phrase: String,
-    address: String,
-}
-
-fn store_path(dir: &Path) -> PathBuf {
-    dir.join(SOLANA_FILE)
-}
-
-fn load_store(dir: &Path) -> Option<StoredSolana> {
-    let bytes = std::fs::read(store_path(dir)).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn save_store(dir: &Path, stored: &StoredSolana) -> Result<(), String> {
-    let bytes = serde_json::to_vec(stored).map_err(|_| "store_error".to_string())?;
-    write_replacing(&store_path(dir), &bytes, true).map_err(|_| "store_error".to_string())
-}
-
-/// (linked, address) for a wallet directory — public data only.
-pub fn status(dir: &Path) -> (bool, Option<String>) {
-    match load_store(dir) {
-        Some(stored) => (true, Some(stored.address)),
-        None => (false, None),
-    }
-}
-
-fn stored_key(dir: &Path) -> Result<(StoredSolana, SigningKey), String> {
-    let stored = load_store(dir).ok_or_else(|| "not_linked".to_string())?;
-    let key = signing_key_for_phrase(&stored.phrase)?;
-    Ok((stored, key))
-}
-
-// ---------------------------------------------------------------------------
 // JNI exports
 // ---------------------------------------------------------------------------
 
 /// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaStatus
 /// {"ok":true,"linked":bool,"address"?} for the wallet directory.
+/// Since v0.9.4 "linked" is true exactly when an Orien wallet
+/// lives in the directory: its Solana account is the derived one.
+/// Reading the status also deletes any legacy `solana.json`.
 #[no_mangle]
 pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaStatus(
     env: JNIEnv,
@@ -568,102 +413,15 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaStatus(
             Ok(d) => d,
             Err(e) => return err_json(&e),
         };
-        let (linked, address) = status(&dir);
-        let mut fields = serde_json::json!({ "linked": linked });
-        if let Some(address) = address {
-            fields["address"] = serde_json::Value::String(address);
-        }
-        ok_json(fields)
-    })
-}
-
-/// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaCreate
-/// Generate a fresh BIP39 phrase, store the linked account, and
-/// return the phrase ONCE for the FLAG_SECURE create screen (the
-/// show-phrase path can read it back, like the Orien phrase).
-/// Refuses to overwrite an existing linked account.
-#[no_mangle]
-pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaCreate(
-    env: JNIEnv,
-    _class: JClass,
-    dir: JString,
-) -> jstring {
-    jni_json(env, |env| {
-        let dir = match dir_arg(env, &dir) {
-            Ok(d) => d,
-            Err(e) => return err_json(&e),
-        };
-        if load_store(&dir).is_some() {
-            return err_json("already_linked");
-        }
-        let phrase = match generate_phrase() {
-            Ok(p) => p,
-            Err(e) => return err_json(&e),
-        };
-        let address = match address_for_phrase(&phrase) {
-            Ok(a) => a,
-            Err(e) => return err_json(&e),
-        };
-        let stored = StoredSolana { phrase: phrase.to_string(), address: address.clone() };
-        if let Err(e) = save_store(&dir, &stored) {
-            return err_json(&e);
-        }
-        ok_json(serde_json::json!({ "phrase": phrase.as_str(), "address": address }))
-    })
-}
-
-/// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaRestore
-/// Validate a 12/24-word BIP39 phrase (words + checksum), store
-/// the linked account it controls, return its address. Refuses to
-/// overwrite an existing linked account.
-#[no_mangle]
-pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaRestore(
-    env: JNIEnv,
-    _class: JClass,
-    dir: JString,
-    phrase: JString,
-) -> jstring {
-    jni_json(env, |env| {
-        let dir = match dir_arg(env, &dir) {
-            Ok(d) => d,
-            Err(e) => return err_json(&e),
-        };
-        if load_store(&dir).is_some() {
-            return err_json("already_linked");
-        }
-        let phrase = match input(env, &phrase) {
-            Ok(p) => Zeroizing::new(p),
-            Err(e) => return err_json(&e),
-        };
-        let normalized = normalize_phrase(&phrase);
-        let address = match address_for_phrase(&normalized) {
-            Ok(a) => a,
-            Err(e) => return err_json(&e),
-        };
-        let stored = StoredSolana { phrase: normalized, address: address.clone() };
-        if let Err(e) = save_store(&dir, &stored) {
-            return err_json(&e);
-        }
-        ok_json(serde_json::json!({ "address": address }))
-    })
-}
-
-/// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaPhrase
-/// The linked account's phrase, for the FLAG_SECURE screen only.
-#[no_mangle]
-pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaPhrase(
-    env: JNIEnv,
-    _class: JClass,
-    dir: JString,
-) -> jstring {
-    jni_json(env, |env| {
-        let dir = match dir_arg(env, &dir) {
-            Ok(d) => d,
-            Err(e) => return err_json(&e),
-        };
-        match load_store(&dir) {
-            Some(stored) => ok_json(serde_json::json!({ "phrase": stored.phrase })),
-            None => err_json("not_linked"),
+        match status(&dir) {
+            Ok((linked, address)) => {
+                let mut fields = serde_json::json!({ "linked": linked });
+                if let Some(address) = address {
+                    fields["address"] = serde_json::Value::String(address);
+                }
+                ok_json(fields)
+            }
+            Err(e) => err_json(&e),
         }
     })
 }
@@ -707,9 +465,10 @@ fn parse_blockhash(text: &str) -> Result<[u8; 32], String> {
 }
 
 /// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildSolTx
-/// Build + sign a SOL transfer. Kotlin supplies the fresh
-/// blockhash from its RPC read; the reply carries the base64 wire
-/// transaction for its sendTransaction call.
+/// Build + sign a SOL transfer with the wallet's DERIVED Solana
+/// key. Kotlin supplies the fresh blockhash from its RPC read;
+/// the reply carries the base64 wire transaction for its
+/// sendTransaction call.
 #[no_mangle]
 pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildSolTx(
     env: JNIEnv,
@@ -734,8 +493,8 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildSolTx(
             Ok(values) => values,
             Err(e) => return err_json(&e),
         };
-        let (_stored, key) = match stored_key(&dir) {
-            Ok(v) => v,
+        let key = match load_derived_key(&dir) {
+            Ok(k) => k,
             Err(e) => return err_json(&e),
         };
         let tx = build_sol_transfer(&key, &to, lamports, &blockhash);
@@ -747,11 +506,12 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildSolTx(
 }
 
 /// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTx
-/// Build + sign a USDC transfer. `destTokenAccount` is the
-/// recipient's existing USDC token account when Kotlin's RPC read
-/// found one ("" otherwise); `createAta` asks for the idempotent
-/// create instruction for the recipient's ATA (the sender pays
-/// its rent), used when the recipient has no USDC account yet.
+/// Build + sign a USDC transfer with the wallet's DERIVED Solana
+/// key. `destTokenAccount` is the recipient's existing USDC token
+/// account when Kotlin's RPC read found one ("" otherwise);
+/// `createAta` asks for the idempotent create instruction for
+/// the recipient's ATA (the sender pays its rent), used when the
+/// recipient has no USDC account yet.
 #[no_mangle]
 pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTx(
     env: JNIEnv,
@@ -787,8 +547,8 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTx(
             Err(e) => return err_json(&e),
         };
         let create_ata = create_ata != 0;
-        let (_stored, key) = match stored_key(&dir) {
-            Ok(v) => v,
+        let key = match load_derived_key(&dir) {
+            Ok(k) => k,
             Err(e) => return err_json(&e),
         };
         let tx = build_usdc_transfer(&key, &to, dest.as_ref(), create_ata, micro, &blockhash);
@@ -802,79 +562,56 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTx(
 }
 
 // ---------------------------------------------------------------------------
-// Tests — pinned against an INDEPENDENT reference (python-mnemonic +
-// hand-rolled SLIP-0010 + PyNaCl), computed 30 Nov 2026; see §30.
+// Tests — the transaction shapes stay pinned against the §30
+// INDEPENDENT reference (python-mnemonic + hand-rolled SLIP-0010 +
+// PyNaCl, computed 30 Nov 2026); the derivation is pinned against
+// verify-solana-derived.py, an independent pure-Python
+// reimplementation of the DESKTOP chain (phrase → account seed →
+// blake3 derive_key → RFC 8032 ed25519), computed 1 Dec 2026.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TEST_PHRASE: &str =
-        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-    /// python-mnemonic to_seed(TEST_PHRASE, "") — also the widely
-    /// published empty-passphrase seed for this mnemonic.
-    const TEST_SEED_HEX: &str = "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4";
-    /// PyNaCl address of the SLIP-0010 key at m/44'/501'/0'/0'.
+    /// The §30 published test key (the SLIP-0010 key of the
+    /// "abandon"×11 + "about" mnemonic at m/44'/501'/0'/0'),
+    /// used here purely as a fixed Ed25519 secret for the
+    /// transaction-shape pins.
+    const TEST_KEY_HEX: &str = "37df573b3ac4ad5b522e064e25b63ea16bcbe79d449e81a0268d1047948bb445";
+    /// PyNaCl address of that key.
     const TEST_ADDRESS: &str = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
     const TEST_ATA: &str = "5N3f1tj9v1vc5TUZ8S7mCAnVmjVKrfnzXWhxLaxyZAgt";
+
+    /// The v0.9.4 derivation vector (verify-solana-derived.py):
+    /// a throwaway Orien phrase (master = BLAKE3 of a labelled
+    /// string), the secret the DESKTOP derivation makes from it,
+    /// and the Solana address that secret controls.
+    const DERIVED_TEST_PHRASE: &str = "swear face empty season isolate harbor smooth useless stumble actual industry swim screen dream sad borrow crunch swear hammer post off sorry web plastic";
+    const DERIVED_TEST_SECRET_HEX: &str =
+        "250c8334a49eaf3bc03a974ade1df9f9522e90f108723b2275bd64c9ac34ca2a";
+    const DERIVED_TEST_ADDRESS: &str = "ELyWZJSoLe2mCgmxjRXxve2MfmjM1wKbP57wrT4hVQ7D";
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    #[test]
-    fn wordlist_is_the_bip39_english_list() {
-        assert_eq!(wordlist().len(), 2048);
-        assert_eq!(wordlist()[0], "abandon");
-        assert_eq!(wordlist()[2047], "zoo");
+    fn test_key() -> SigningKey {
+        let mut bytes = [0u8; 32];
+        for i in 0..32 {
+            bytes[i] = u8::from_str_radix(&TEST_KEY_HEX[2 * i..2 * i + 2], 16).unwrap();
+        }
+        SigningKey::from_bytes(&bytes)
     }
 
-    #[test]
-    fn bip39_seed_matches_reference() {
-        let seed = seed_from_mnemonic(TEST_PHRASE);
-        assert_eq!(hex(&seed[..]), TEST_SEED_HEX);
-    }
-
-    #[test]
-    fn slip10_official_vector_1() {
-        // SLIP-0010 test vector 1 (seed 000102…0f), values via the
-        // independent Python reference (hmac/hashlib).
-        let seed: Vec<u8> = (0u8..16).collect();
-        let (k, c) = slip10_master(&seed);
-        assert_eq!(hex(&k), "2b4be7f19ee27bbf30c667b642d5f4aa69fd169872f8fc3059c08ebae2eb19e7");
-        assert_eq!(hex(&c), "90046a93de5380a72b5e45010748567d5ea02bbf6522f979e05c0d8d8ca9fffb");
-        let (k, _c) = slip10_child(&k, &c, 0);
-        assert_eq!(hex(&k), "68e0fe46dfb67e368c75379acec591dad19df3cde26e63b93a8e704f1dade7a3");
-    }
-
-    #[test]
-    fn derivation_matches_reference() {
-        let entropy = entropy_from_mnemonic(TEST_PHRASE).expect("test phrase parses");
-        assert_eq!(hex(&entropy), "00000000000000000000000000000000");
-        assert_eq!(address_for_phrase(TEST_PHRASE).unwrap(), TEST_ADDRESS);
-    }
-
-    #[test]
-    fn mnemonic_roundtrip_and_checksum() {
-        let entropy = [7u8; 32];
-        let phrase = mnemonic_from_entropy(&entropy).unwrap();
-        assert_eq!(phrase.split_whitespace().count(), 24);
-        let back = entropy_from_mnemonic(&phrase).unwrap();
-        assert_eq!(&back[..], &entropy[..]);
-        // One word swapped for another valid word breaks the checksum.
-        let mut words: Vec<&str> = phrase.split_whitespace().collect();
-        words[23] = if words[23] == "zoo" { "zone" } else { "zoo" };
-        let err = entropy_from_mnemonic(&words.join(" ")).unwrap_err();
-        assert_eq!(err, "bad_checksum");
-        // A non-word is a format error, not a checksum error.
-        let mut words: Vec<&str> = phrase.split_whitespace().collect();
-        words[3] = "notaword";
-        assert_eq!(entropy_from_mnemonic(&words.join(" ")).unwrap_err(), "invalid_phrase");
-        // 12 words are accepted too (entropy 16 bytes).
-        let phrase12 = mnemonic_from_entropy(&[3u8; 16]).unwrap();
-        assert_eq!(phrase12.split_whitespace().count(), 12);
-        assert!(entropy_from_mnemonic(&phrase12).is_ok());
+    fn temp_wallet_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "orien-bridge-solana-test-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
     }
 
     #[test]
@@ -884,10 +621,60 @@ mod tests {
     }
 
     #[test]
+    fn derivation_matches_desktop_reference() {
+        // Restore the throwaway phrase into a fresh wallet, then
+        // read the account back through the very paths the app
+        // uses: the upstream secret itself, the desktop swap
+        // crate's own keypair conversion, this module's address,
+        // and the directory status.
+        let dir = temp_wallet_dir("derived");
+        let wallet = core::restore_wallet(&dir, DERIVED_TEST_PHRASE).expect("restore test wallet");
+        let secret = derived_secret(&wallet);
+        assert_eq!(hex(&secret[..]), DERIVED_TEST_SECRET_HEX);
+        let desktop = orien_swap::solana::Keypair::from_secret(&wallet.solana_secret());
+        assert_eq!(bs58::encode(desktop.pubkey()).into_string(), DERIVED_TEST_ADDRESS);
+        assert_eq!(derived_address(&wallet), DERIVED_TEST_ADDRESS);
+        let (linked, address) = status(&dir).expect("status");
+        assert!(linked);
+        assert_eq!(address.as_deref(), Some(DERIVED_TEST_ADDRESS));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_store_is_deleted_and_never_read() {
+        // A wallet directory carrying a §30 solana.json (here:
+        // junk naming the OLD test address) must report the
+        // DERIVED account, and the file must be gone afterwards.
+        let dir = temp_wallet_dir("legacy");
+        let _wallet = core::restore_wallet(&dir, DERIVED_TEST_PHRASE).expect("restore test wallet");
+        let legacy = dir.join(LEGACY_FILE);
+        std::fs::write(
+            &legacy,
+            format!(r#"{{"phrase":"abandon","address":"{TEST_ADDRESS}"}}"#),
+        )
+        .expect("write legacy store");
+        let (linked, address) = status(&dir).expect("status");
+        assert!(linked);
+        assert_eq!(address.as_deref(), Some(DERIVED_TEST_ADDRESS));
+        assert!(!legacy.exists(), "the legacy store is deleted on sight");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn status_without_wallet_is_unlinked() {
+        let dir = temp_wallet_dir("empty");
+        let (linked, address) = status(&dir).expect("status");
+        assert!(!linked);
+        assert_eq!(address, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn sol_transfer_serialization_matches_reference() {
-        // Fixed inputs; expected bytes from the Python reference,
-        // which serialized and signed the same transfer by hand.
-        let key = signing_key_for_phrase(TEST_PHRASE).unwrap();
+        // Fixed inputs; expected bytes from the §30 Python
+        // reference, which serialized and signed the same
+        // transfer by hand.
+        let key = test_key();
         let to = decode_pubkey("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM").unwrap();
         let blockhash = decode_pubkey("5kg4vwFxsgp9meWKpFd2iZwhgWBVY7KgWvnTXVSTJ7bH").unwrap();
         let tx = build_sol_transfer(&key, &to, 1_500_000, &blockhash);
@@ -905,7 +692,7 @@ mod tests {
 
     #[test]
     fn usdc_transfer_shape() {
-        let key = signing_key_for_phrase(TEST_PHRASE).unwrap();
+        let key = test_key();
         let to = decode_pubkey("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM").unwrap();
         let blockhash = decode_pubkey("5kg4vwFxsgp9meWKpFd2iZwhgWBVY7KgWvnTXVSTJ7bH").unwrap();
         // With ATA creation: two instructions, message contains the

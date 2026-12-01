@@ -10,11 +10,12 @@ import java.math.BigInteger
  *
  * The split of labour mirrors the Orien side: Kotlin owns the
  * network (Solana JSON-RPC over HTTPS) and the screens; the Rust
- * bridge owns the phrase, the key, and transaction signing. This
- * file owns everything that is neither — the arithmetic and the
- * wire shapes both sides must agree on. The request bodies built
- * here are byte-for-byte the ones the read-path verification in
- * §30 ran against mainnet.
+ * bridge owns the key — derived from the wallet's Orien phrase
+ * since §39 (v0.9.4), the desktop's model — and transaction
+ * signing. This file owns everything that is neither — the
+ * arithmetic and the wire shapes both sides must agree on. The
+ * request bodies built here are byte-for-byte the ones the
+ * read-path verification in §30 ran against mainnet.
  *
  * Amounts: SOL has 9 decimals (lamports), USDC 6 (micro-units).
  * Parsing is strict: a plain decimal with at most the asset's

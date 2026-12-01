@@ -4074,3 +4074,152 @@ and NavGraph still counts 57 screens.
   test, as with every release. This build was never
   published (see §0), so its real-phone verification
   happens when v0.9.4 ships the same Home.
+
+## 39. v0.9.4 — SOL one package with Orien (owner, 1 Dec 22:54–23:00 WIB)
+
+The owner ordered Solana unified with Orien the way the
+desktop wallet does it ("Bikin SOL 1 paket sama Orien.
+Jadi tambah/import phrase, dapet 2 address langsung
+Orien & SOL"), ordered the legacy separate-phrase Solana
+account deleted ("Hapus aja sol yg lama. Ga ada isinya
+juga" — it held 0 SOL), ordered that v0.9.3 NOT be
+published and its Home fixes ship inside this release
+instead, and ordered the real Solana logo wherever SOL
+appears. versionCode 28 / versionName "0.9.4" — the
+version jumps 0.9.2 → 0.9.4; no v0.9.3 release or tag
+exists.
+
+### 39.1 The derived account (desktop-identical)
+
+The bridge's Solana module is rewritten around the
+desktop model of §30, using the upstream code the bridge
+already links — no re-implementation of the derivation:
+
+- `derived_secret(wallet)` is `wallet.solana_secret()`:
+  `blake3::derive_key("orien wallet solana 2026-11-16
+  ed25519", seed)` with `seed =
+  phrase::account_seed(master, 1)` (official Rust:
+  `orien-src/crates/net/src/keys.rs:263-265`). The
+  address is `base58(ed25519 verifying key)` of that
+  secret, the desktop's own conversion
+  (`orien_swap::solana::Keypair::from_secret`).
+- `nativeSolanaStatus` collapses to the derived account:
+  `linked` ⇔ an Orien wallet file exists in the
+  directory; the address is the derived one. A directory
+  with no wallet answers `{"linked":false,"address":""}`
+  (the Wallets cache's no-account shape); a SEALED
+  wallet answers the new error `wallet_sealed` (the
+  account exists but stays undisplayed while sealed);
+  other load failures answer `wallet_error`.
+- The create / restore / show-phrase Solana flows are
+  GONE: the bridge no longer exports
+  `nativeSolanaCreate` / `nativeSolanaRestore` /
+  `nativeSolanaPhrase`, the whole BIP39 + SLIP-0010 stack
+  and the `solana.json` store are deleted from the
+  bridge, and the app's four link screens leave the
+  graph (53 screens). One phrase creates and restores
+  BOTH accounts because there is only the phrase.
+- Sends are unchanged in shape and sign with the derived
+  secret: `nativeSolanaBuildSolTx` /
+  `nativeSolanaBuildUsdcTx` resolve the wallet from the
+  directory and build the same pinned legacy transactions
+  (§30.2/§30.3) from the derived key. USDC ATA etc.
+  follow the derived address, as on desktop.
+- LEGACY REMOVAL (owner's override): `solana.json` is
+  never read. The status call and both send paths delete
+  it best-effort whenever they run, so an upgraded phone
+  sheds the dead store on first use; no legacy view,
+  label or carry-over exists anywhere. The app's Wallets
+  cache self-heals the same way it always has: a cached
+  record whose address differs from the fresh status is
+  replaced, balances dropped.
+
+### 39.2 Derivation proof (three independent computations)
+
+A throwaway test phrase was manufactured for this proof
+(its master is the BLAKE3 hash of a labelled string —
+test material only, controls nothing):
+
+    swear face empty season isolate harbor smooth useless
+    stumble actual industry swim screen dream sad borrow
+    crunch swear hammer post off sorry web plastic
+
+    derived secret (hex):
+      250c8334a49eaf3bc03a974ade1df9f9522e90f108723b2275bd64c9ac34ca2a
+    derived Solana address:
+      ELyWZJSoLe2mCgmxjRXxve2MfmjM1wKbP57wrT4hVQ7D
+
+Three computations agree to the byte: (1) the bridge's
+Rust test `derivation_matches_desktop_reference`
+restores the phrase through `core::restore_wallet` and
+checks `wallet.solana_secret()`, the `orien_swap`
+Keypair conversion, the module's address and `status()`
+against the vector; (2) the desktop source itself is the
+code path under test (the bridge calls the upstream
+`Wallet::solana_secret`); (3) `verify-solana-derived.py`
+recomputes the whole chain in pure Python (BLAKE3
+derive-key + RFC 8032 ed25519 + base58) and prints the
+same secret and address — its ed25519 implementation is
+itself pinned against the published §30 PyNaCl vector.
+Bridge suite on the host: 19 passed, 0 failed, 1 ignored
+(the ignored one is the pre-existing manual test).
+
+### 39.3 App side
+
+- The Solana screen's linked body gains the real Solana
+  logo beside the address (the §38 vector drawable) and
+  the note `sol_derived_body`: the account is made from
+  this wallet's Orien phrase; there is no separate
+  Solana phrase. The Show-phrase button and the whole
+  not-linked body (create / restore invitations) are
+  gone; Home's Solana row no longer offers a link
+  invitation — an unlinked Home (no wallet yet) paints
+  the row blank, and the account simply exists with the
+  wallet.
+- Strings (all sixteen tables, 622 → 608 keys): the
+  fifteen link-flow keys are removed; `sol_derived_body`
+  is added; `phrase_warn` and `restore_body` are
+  rewritten to state the new truth — ONE paper controls
+  BOTH the Orien wallet and its Solana account (SOL +
+  USDC), here and on desktop. The JVM Language checks pin
+  the absence of the fifteen keys in every table, the
+  presence of the note, and the one-paper wording in EN
+  and ID.
+- Error surface shrinks with the flows: `bad_address` and
+  `bad_amount` keep their dedicated lines; every other
+  bridge error (including `wallet_sealed` /
+  `wallet_error`) lands on the generic line, as before.
+
+### 39.4 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED — Language tables at 608 keys × 16 with the §39
+  pins, NavGraph re-proved over the 53 remaining
+  screens, the §38 menu checks standing.
+- Release APK built by build-release-apk-v094.sh
+  (bridge rebuilt for aarch64 first, then the signed
+  release build): 6,570,091 bytes, SHA-256
+  042b0455805a678e7ad099ab05a7c9371de39a8b365796fea6018d64d7f1a5f4, signed with the standing release
+  keystore — signer certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v094.py — the §21.4 pattern
+  set + the §39 throwaway vector as documented test
+  material): 0 hits on the APK. The staging walk reports 372
+  hits, every one of them documented test material:
+  the \u00a739 throwaway phrase's own word windows in the
+  two places \u00a739 documents it (the bridge tests and
+  this section, 360), the \u00a730 + \u00a739 test secrets and
+  addresses across the tests, this file and the verify
+  scripts (11), and the one pre-existing harness
+  fixture of the owner's public Orien address in
+  UiLogicCheck.kt (1). The real wallet phrases, their
+  secrets, the second real address and the keystore
+  password match nowhere \u2014 and the \u00a730 BIP39
+  mnemonic's 21 coincidental window hits in the old
+  bridge are gone with the deleted BIP39 stack.
+- The folded-in Home is §38's, unchanged: its
+  off-device render home-v093.png stands as the layout
+  record. No device testing — the owner's phone is the
+  real test, as with every release.

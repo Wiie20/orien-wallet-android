@@ -84,9 +84,10 @@ fn install_panic_hook() {
 /// stays byte-for-byte the code v0.3.x shipped.
 mod swaps;
 
-/// Built-in Solana account (§30): BIP39 phrase, SLIP-0010 key,
-/// transaction building — its own module like the swaps, so the
-/// frozen payment path stays untouched.
+/// Built-in Solana account (§30; unified with the Orien phrase
+/// in §39, v0.9.4): the desktop-derived key, transaction
+/// building — its own module like the swaps, so the frozen
+/// payment path stays untouched.
 mod solana;
 
 mod core {

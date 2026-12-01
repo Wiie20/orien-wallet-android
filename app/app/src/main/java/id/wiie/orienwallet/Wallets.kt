@@ -66,16 +66,20 @@ data class WalletRow(
 )
 
 /**
- * One wallet's linked Solana account as its Wallets-screen
- * row shows it (§31, v0.6.1): whether an account is linked at
- * all, its address when linked, and its last-known balances
- * (lamports / micro-USDC; null = never loaded, so the row
- * shows the address without inventing a figure). The object
- * itself is ABSENT from a row (WalletRow.solana == null) when
- * this phone has never learned the wallet's Solana state —
+ * One wallet's Solana account as its Wallets-screen row
+ * shows it (§31, v0.6.1): whether the account is known, its
+ * address, and its last-known balances (lamports /
+ * micro-USDC; null = never loaded, so the row shows the
+ * address without inventing a figure). The object itself is
+ * ABSENT from a row (WalletRow.solana == null) when this
+ * phone has never learned the wallet's Solana state —
  * unknown, not "no account". MainActivity builds these from
  * the per-wallet Solana caches; the bridge status sweep keeps
- * the link state and address current.
+ * the state and address current. Since §39 (v0.9.4) the
+ * account is the wallet's DERIVED one (from its Orien
+ * phrase), so a resolved state is the account, always; the
+ * not-linked shape survives only as the cache's record for a
+ * directory whose wallet file the bridge could not find.
  */
 data class WalletSolanaInfo(
     val linked: Boolean,

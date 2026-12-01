@@ -93,6 +93,15 @@ import java.math.BigInteger
  * Receive stood on Home twice. The menu checks now pin
  * the two remaining items, their destinations (SWAP,
  * BROWSER), and the dedupe itself.
+ * §39 (v0.9.4) unifies the Solana account with the Orien
+ * phrase: the four link-flow screens leave the graph (the
+ * routing checks iterate the enum, so they re-prove Back
+ * routing + termination for the 53 remaining screens on
+ * their own), and the Language checks pin the string
+ * surgery — the derived-account note present in all
+ * sixteen tables, the one-paper warning in the create and
+ * restore texts, and the fifteen link-flow keys absent
+ * everywhere.
  */
 fun main() {
     feeChecks()
@@ -980,6 +989,44 @@ private fun languageChecks() {
         )
     }
     Strings.current = Lang.EN
+
+    // §39 (v0.9.4): the Solana unification's string rules. The
+    // derived-account note resolves in every language; the
+    // create warning states the one-paper rule (pinned in the
+    // owner's two working languages); and the §30 link flows'
+    // keys are GONE from every table — a lookup falls through
+    // to the key itself, which is how absence reads here.
+    for (lang in Strings.ALL) {
+        check(
+            Strings.lookup(lang, "sol_derived_body") != "sol_derived_body",
+            "${lang.id} must resolve sol_derived_body"
+        )
+        for (gone in listOf(
+            "sol_not_linked_body", "sol_create", "sol_restore",
+            "sol_restore_body", "sol_phrase_title", "sol_phrase_warn",
+            "sol_phrase_count", "sol_view_phrase_title",
+            "sol_view_phrase_body", "sol_show_phrase", "sol_link_cta",
+            "sol_err_invalid_phrase", "sol_err_bad_checksum",
+            "sol_err_already_linked", "sol_err_not_linked"
+        )) {
+            check(
+                Strings.lookup(lang, gone) == gone,
+                "${lang.id} must NOT carry the removed link-flow key $gone"
+            )
+        }
+    }
+    check(
+        Strings.lookup(Lang.EN, "phrase_warn").contains("BOTH"),
+        "EN phrase_warn states the one-paper rule"
+    )
+    check(
+        Strings.lookup(Lang.ID, "phrase_warn").contains("DAN akun Solana"),
+        "ID phrase_warn states the one-paper rule"
+    )
+    check(
+        Strings.lookup(Lang.EN, "restore_body").contains("BOTH"),
+        "EN restore_body states that restoring brings back both"
+    )
 
     println("Language checks PASSED (16 complete tables of ${Strings.KEYS.size} keys, fallback + templates, key '${Strings.PREF_KEY}')")
 }
