@@ -3777,3 +3777,150 @@ screens (and the same confirmations) as before.
   tiny, ORN payment), the picture upload, and the live
   referral states are proven here only to the harness +
   build level.
+
+## §37 — v0.9.2 (versionCode 26): Home restyled after the official desktop wallet — dark bronze/gold — and the action menu becomes WIDE PILLS (owner's order 1 Dec 2026 22:29 WIB: "Bikin tampilan home jadi kaya yg ini tanpa ngurangin fitur home yg baru"; corrections 22:11 and 22:21 WIB)
+
+### 1. The new Home look
+
+Home now follows the official desktop wallet's Home (the
+owner's reference screenshot, 1 Dec 2026) without removing
+anything the new Home already had:
+
+- Home paints the bronze/gold identity while it is the
+  screen being built: `show()` loads the EMAS palette
+  (Themes.kt — accent #E9B949, card #251D11, the dark
+  bronze gradient) whenever the screen is HOME. Every
+  other screen keeps the theme picker's palette exactly
+  as before — the forcing lives only in Home's build, and
+  any later screen build re-reads the picker theme.
+- The header group speaks serif, like the reference:
+  the tagline ("Built for the Quantum Age") in serif
+  italic, the big balance in serif bold, the fiat line,
+  the last-trade line, the updated line and the
+  pull-to-refresh hint in serif italic. The Market card's
+  Activity | QR buttons, price line and offers line, the
+  asset rows' names and figures, the swap preview's
+  title and offer lines, and the Browser / Explorer rows
+  take the same serif voice (bold titles, italic subs and
+  offer lines).
+- The reference's three wide action pills stand under the
+  balance group: Receive / Send / Swap — a gold glyph
+  over a serif-italic label in an equal-share card —
+  routing to the same screens as always (showReceive,
+  the Send flow, showSwap).
+- Everything else on Home is where it was and works as
+  it did: the wallet pill + gear row, the status line,
+  the pending slot, the pull-to-refresh behaviour, the
+  Market card (Activity | QR + the price block, card tap
+  opens Market), the assets card (Orien + Solana rows),
+  the swap preview card (top 5 offers + "…and N more",
+  tap opens Swap), the Browser row, the Explorer row and
+  the version line. The price convention is untouched —
+  headline = the cheapest open ask on the swap board
+  (GET /api/market/swaps), board empty → the last
+  completed swap, both failing → "price unavailable" —
+  and the painters (paintHomeMarketTexts, paintHomeSwap)
+  are byte-for-byte the ones v0.9.1 shipped.
+
+### 2. The action menu: wide pills, not round
+
+This release's menu went through three specs in one
+evening, and the shipped one is the last:
+
+- The build brief said: restyle Home, keep §36's round
+  menu (tap-to-expand labelled pill) fully working.
+- Correction 1 (owner, 1 Dec 22:11 WIB: "Menu bundar
+  jadi ke versi ini. Tapi isinya pake send/receive/
+  exchange/apps aja") narrowed the round menu to FOUR
+  items — Send, Receive, Exchange, Apps. Articles and
+  Settings left the menu (Settings stays on the header
+  gear; the Browser row remains the web door). The
+  now-dead showBrowserAt helper, whose only caller was
+  the Articles item, was removed.
+- Correction 2 (owner, 1 Dec 22:21 WIB: "Tampilan menu
+  bundar bikin jadi kaya gini" + "Jadi gak bundar lagi")
+  removed the round shape altogether. The menu is now a
+  2×2 grid of WIDE PILLS built by the very same
+  actionPill builder as the Receive / Send / Swap row —
+  card fill, gold glyph over a serif-italic label — so
+  the label is printed on the pill and ONE tap navigates
+  immediately. There is no expansion step, no overlay,
+  and no tap state machine: Menu.kt's navigates() and
+  pillLeft() are deleted, and HomeMenuItem now carries a
+  `dest` (the NavGraph screen name its pill opens) so
+  the JVM check pins the destinations instead.
+
+### 3. Where the four pills go
+
+Unchanged from the round menu's routing (menuNavigate):
+SEND → the Send flow (openSend), RECEIVE → Receive
+(showReceive), EXCHANGE → the Swap screen (showSwap —
+the app's exchange), APPS → the in-app Browser
+(showBrowser — the app's web surface). The menu adds no
+new way to move funds; Send and Exchange open the same
+screens and the same confirmations as before.
+
+### 4. Phone comfort (owner, 1 Dec 08:32 WIB)
+
+Each menu pill is half the content width (~155dp on a
+360dp phone) and as tall as the action row's pills
+(~88dp) — far past the 48dp minimum — with its label
+readable without any interaction. The grid stands
+directly under the balance group and the action row, in
+the one-thumb zone. Every pill carries its label as a
+content description, as the round buttons did.
+
+### 5. What did NOT change
+
+Every other screen, and every v0.9.1 feature and
+behaviour: desktop parity phase 1 + 2 (address book,
+ORN/SOL charts, Explorer, the Orien Network account,
+wallet linking, referrals), the send/swap/market wiring,
+the price convention, the PIN, the themes and languages
+on all non-Home screens. No new strings were added — the
+pill labels reuse the existing send / receive / exchange
+/ apps keys, so the language suite still stands at 622
+keys × 16 tables, and NavGraph still counts 57 screens.
+
+### 6. Verification
+
+- JVM harness: ALL CHECKS PASSED, including the
+  rewritten menuChecks suite (the four pill items and
+  their order, no Articles/Settings items, glyphs
+  present and unique, every label key in all sixteen
+  tables, and the destinations — SEND / RECEIVE / SWAP /
+  BROWSER, all real NavGraph screens, all different) and
+  the Network suite from §35. NavGraph still proves Back
+  routing + termination for all 57 screens.
+- APK: v0.9.2 (versionCode 26), 6,609,899 bytes, SHA-256
+  f43a6b7d465d081b7fefe0142badc0b8b76001bb0de1016eeda494c1dc72c55a,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0, so the
+  update installs in place over v0.9.1. Permissions
+  unchanged: INTERNET + CAMERA. (Build note, for the
+  record: the first build attempt was killed by a
+  service restart at the lint stage, after
+  compileReleaseKotlin had already succeeded; the re-run
+  completed BUILD SUCCESSFUL.)
+- Secret scan (secret-scan-v092.py — the §21.4 pattern
+  set, APK + staging tree): 0 hits on the APK; the
+  staging walk reports the same 26 pre-existing hits as
+  every tree since v0.7.0 (published BIP39 test vectors
+  in fixtures + long-documented public addresses). This
+  release adds zero new hits.
+- Screenshot: home-v092.png beside this file is an
+  OFF-DEVICE RENDER of the shipped Home layout
+  (render-home-v092.py — the EMAS palette values, the
+  view order, sizes and strings from showHome, and the
+  reference screenshot's sample data), not a device
+  capture: this toolchain carries no emulator or system
+  images, so no on-device screenshot exists. It shows
+  the full new Home, the 2×2 pill menu included.
+- No device testing — the owner's phone is the real
+  test, as with every release. In particular the bronze
+  Home's readability in daylight, the pill grid's feel,
+  and the forced-EMAS Home against a non-default picker
+  theme are proven here only to the harness + build
+  level.

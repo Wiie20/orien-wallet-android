@@ -1398,6 +1398,18 @@ class MainActivity : Activity() {
         loadTheme()
         // §27: the language re-reads beside it, same rule.
         loadLanguage()
+        // §37 (v0.9.2, owner 1 Dec 22:29 WIB: "Bikin tampilan
+        // home jadi kaya yg ini tanpa ngurangin fitur home yg
+        // baru" — with the desktop Home's screenshot): Home
+        // wears the desktop's bronze/gold. While Home is the
+        // screen being built — and while its background paints
+        // run under it — the colour getters read the EMAS
+        // palette (Themes.kt's warm near-black browns + gold),
+        // whatever the theme picker holds. Every other screen
+        // build re-reads the picker's theme above, so no other
+        // screen changes; the picker's choice still governs
+        // the whole rest of the app exactly as before.
+        if (screen == Screen.HOME) appTheme = Themes.EMAS
         this.screen = screen
         if (secure) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -3169,17 +3181,11 @@ class MainActivity : Activity() {
         paintBrowserChrome()
     }
 
-    /** Open the Browser on one specific official page (§36):
-     * the Home menu's Articles button lands on the project's
-     * published guide. The one WebView is reused as always —
-     * this only points it at the page first when it is not
-     * already there. The Browser stays a viewer for
-     * orien.network only; this changes no browser rule. */
-    private fun showBrowserAt(url: String) {
-        val web = browser()
-        if (web.url != url) web.loadUrl(url)
-        showBrowser()
-    }
+    // §37 (v0.9.2): the §36 showBrowserAt helper is GONE with
+    // its only caller — the Home menu's Articles button, which
+    // the owner's correction took out of the menu. The Browser
+    // itself is untouched: Home's Browser entry and the menu's
+    // Apps item still open it exactly as before.
 
     // ------------------------------------------------------------ home (My PCoin layout)
 
@@ -3327,10 +3333,17 @@ class MainActivity : Activity() {
             // of Home to directly ABOVE the balance amount; it
             // is a brand line and stays in English in every
             // language (Strings key "tagline").
+            // §37 (v0.9.2): the header group speaks in the
+            // desktop reference's serif — the tagline, the fiat
+            // estimate, the last-trade line, the Updated line
+            // and the pull hint in serif italic, the big balance
+            // itself in bold serif. Home-only styling: these
+            // views exist nowhere else.
             col.addView(TextView(this).apply {
                 text = tr("tagline")
                 textSize = 13f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(4), 0, 0)
             })
@@ -3338,7 +3351,7 @@ class MainActivity : Activity() {
                 text = tr("orn_unknown")
                 textSize = 38f
                 setTextColor(PRIMARY)
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, 0)
             }
@@ -3346,6 +3359,7 @@ class MainActivity : Activity() {
             homeUsd = TextView(this).apply {
                 textSize = 17f
                 setTextColor(SECONDARY)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(2), 0, 0)
             }
@@ -3358,6 +3372,7 @@ class MainActivity : Activity() {
             homeLastTrade = TextView(this).apply {
                 textSize = 13.5f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(2), 0, 0)
             }
@@ -3372,6 +3387,7 @@ class MainActivity : Activity() {
             homeUpdated = TextView(this).apply {
                 textSize = 14f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(8), 0, 0)
             }
@@ -3384,165 +3400,143 @@ class MainActivity : Activity() {
                 text = tr("pull_hint")
                 textSize = 13f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(2), 0, dp(16))
             })
-            flexSpacer(col)
 
-            // The Home menu (§36, v0.9.0): the row of ROUND
-            // buttons under the balance, in the new style of
-            // the official desktop wallet (owner's order,
-            // 1 Dec 08:27 WIB — the desktop's announcement post
-            // is dated 1 Dec 04:03 WIB). Six destinations in the
-            // desktop's order: Send / Receive / Exchange /
-            // Articles / Apps / Settings. It replaces the three
-            // large pills that stood here from §19 to v0.8.0:
-            // the menu covers their three destinations and adds
-            // Articles, Apps and Settings beside them. (The
-            // header gear above still opens Settings too.)
-            //
-            // Desktop expands a button's label on hover; a
-            // phone has no hover, so the expansion runs on TAP
-            // (owner, 1 Dec 08:32 WIB): the first tap expands
-            // the button into a pill showing its label, a tap
-            // on the expanded pill — or a second tap on the
-            // open button — navigates, and a tap on another
-            // button moves the expansion there (the rule is
-            // HomeMenu.navigates, pinned by the JVM check). The
-            // pill is an overlay inside this frame: the row
-            // never reflows, and HomeMenu.pillLeft keeps the
-            // pill on screen, so the expansion cannot collide
-            // with a neighbour or run off a narrow phone.
-            //
-            // Phone comfort (owner, 1 Dec 08:32 WIB: "Bikin ui
-            // nya nyaman di hp"): every slot is a 72dp-tall,
-            // equal-share (≥48dp wide on any real phone) tap
-            // target; the circles are 56dp; the expanded pill
-            // is 56dp tall with a 16sp label; the row sits
-            // directly under the balance, in one-thumb reach;
-            // and every slot carries its label as a content
-            // description, so a screen reader names the
-            // destination without the expansion dance.
-            val menuWrap = FrameLayout(this)
-            val menuRow = LinearLayout(this).apply {
+            // The three wide action pills (§37, v0.9.2): the
+            // desktop reference's Receive / Send / Swap boxes
+            // under the balance group — a gold glyph over its
+            // label, centred in an equal-share card, each a
+            // comfortable full-cell tap (the row stands 88dp
+            // tall). They route to the very screens the action
+            // menu below reaches (Receive → showReceive, Send →
+            // the Send flow, Swap → the Swap screen): the
+            // reference carries both affordances, so both stay —
+            // the owner's order was the new look WITHOUT
+            // removing the new Home's features, and the action
+            // menu (§37: four wide pills — Send / Receive /
+            // Exchange / Apps) stands directly under this row.
+            val actionsRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            menuWrap.addView(menuRow, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(72)
-            ))
-            var menuExpanded = -1
-            val menuSlots = ArrayList<FrameLayout>()
-            val menuCircles = ArrayList<FrameLayout>()
-            var menuPill: LinearLayout? = null
+            // One wide pill in the reference's style (§37):
+            // a gold glyph over its serif-italic label in an
+            // equal-share card. Shared by the action row here
+            // and the action menu below, so both affordance
+            // groups are the same boxes.
+            fun actionPill(row: LinearLayout, glyph: String, labelKey: String, action: () -> Unit) {
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        setColor(CARD)
+                        cornerRadius = dp(18).toFloat()
+                        setStroke(dp(1), CARD_STROKE)
+                    }
+                    setPadding(dp(6), dp(16), dp(6), dp(16))
+                    contentDescription = tr(labelKey)
+                    isClickable = true
+                    setOnClickListener { action() }
+                }
+                cell.addView(TextView(this).apply {
+                    text = glyph
+                    textSize = 21f
+                    setTextColor(ACCENT)
+                    gravity = Gravity.CENTER
+                })
+                cell.addView(TextView(this).apply {
+                    text = tr(labelKey)
+                    textSize = 15f
+                    setTextColor(PRIMARY)
+                    typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(5), 0, 0)
+                })
+                row.addView(cell, LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                ).apply {
+                    if (row.childCount > 0) leftMargin = dp(10)
+                })
+            }
+            actionPill(actionsRow, "↙", "receive") { showReceive() }
+            actionPill(actionsRow, "↗", "send") { openSend() }
+            actionPill(actionsRow, "⇄", "swap") { showSwap() }
+            col.addView(actionsRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(18) })
+
+            // The Home action menu (§37, v0.9.2): a 2x2 grid
+            // of WIDE PILLS in the desktop reference's style —
+            // the same boxes as the Receive / Send / Swap row
+            // above (card fill, gold glyph over a serif-italic
+            // label), built by the same actionPill. The label
+            // is printed on the pill and ONE tap navigates;
+            // there is no expansion step. Four destinations —
+            // Send / Receive / Exchange / Apps (HomeMenu.ITEMS,
+            // destinations pinned by the JVM check) — routed
+            // by menuNavigate below.
+            //
+            // History, so the shape makes sense: §36 (v0.9.0)
+            // built this menu as a row of ROUND buttons whose
+            // label expanded into a floating pill on the first
+            // tap (the desktop expands on hover; a phone has
+            // no hover). The owner's first §37 correction
+            // (1 Dec 22:11 WIB) narrowed the round menu to
+            // these four items; his second (1 Dec 22:21 WIB —
+            // "Tampilan menu bundar bikin jadi kaya gini" +
+            // "Jadi gak bundar lagi") removed the round shape
+            // altogether: the menu is pills now, exactly like
+            // the reference's action boxes. Articles and
+            // Settings are not menu items — Settings stays on
+            // the header gear above (top-right, as in the
+            // reference) and the Browser row further down
+            // remains the web door. No destination was lost
+            // in either correction: the four pills open the
+            // same flows the round buttons did.
+            //
+            // Phone comfort (owner, 1 Dec 08:32 WIB: "Bikin ui
+            // nya nyaman di hp"): each pill is half the
+            // content width and as tall as the action row's
+            // pills (~88dp — far past the 48dp minimum), its
+            // label readable without any interaction, and the
+            // grid sits directly under the balance group, in
+            // one-thumb reach.
             fun menuNavigate(item: HomeMenuItem) {
                 when (item) {
                     HomeMenuItem.SEND -> openSend()
                     HomeMenuItem.RECEIVE -> showReceive()
                     HomeMenuItem.EXCHANGE -> showSwap()
-                    HomeMenuItem.ARTICLES ->
-                        showBrowserAt("https://orien.network/how-it-works/")
                     HomeMenuItem.APPS -> showBrowser()
-                    HomeMenuItem.SETTINGS -> showSettings()
                 }
             }
-            fun paintMenu() {
-                menuPill?.let { menuWrap.removeView(it) }
-                menuPill = null
-                HomeMenu.ITEMS.forEachIndexed { i, _ ->
-                    val open = i == menuExpanded
-                    menuCircles[i].background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(INSET)
-                        setStroke(dp(if (open) 2 else 1), if (open) ACCENT else CARD_STROKE)
-                    }
-                }
-                if (menuExpanded < 0) return
-                val item = HomeMenu.ITEMS[menuExpanded]
-                val pill = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply {
-                        setColor(ACCENT)
-                        cornerRadius = dp(28).toFloat()
-                    }
-                    setPadding(dp(18), 0, dp(22), 0)
-                    contentDescription = tr(item.labelKey)
-                    isClickable = true
-                    setOnClickListener { menuNavigate(item) }
-                }
-                pill.addView(TextView(this).apply {
-                    text = item.glyph
-                    textSize = 21f
-                    setTextColor(ACCENT_INK)
-                    gravity = Gravity.CENTER
-                })
-                pill.addView(TextView(this).apply {
-                    text = tr(item.labelKey)
-                    textSize = 16f
-                    setTextColor(ACCENT_INK)
-                    setTypeface(typeface, Typeface.BOLD)
-                    setPadding(dp(8), 0, 0, 0)
-                })
-                menuWrap.addView(pill, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT, dp(56)
-                ).apply { topMargin = dp(8) })
-                menuPill = pill
-                // Position once the frame has been laid out:
-                // the pill starts at its button's left edge, or
-                // right-anchors when it would run off screen
-                // (HomeMenu.pillLeft). The row itself never
-                // moves, so nothing else is disturbed.
-                menuWrap.post {
-                    if (menuPill !== pill) return@post
-                    pill.measure(
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                    )
-                    val slot = menuSlots[menuExpanded]
-                    val lp = pill.layoutParams as FrameLayout.LayoutParams
-                    lp.leftMargin = HomeMenu.pillLeft(
-                        slot.left, slot.width, pill.measuredWidth, menuWrap.width
-                    )
-                    pill.layoutParams = lp
-                }
+            val menuGrid = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
             }
+            var menuRow: LinearLayout? = null
             HomeMenu.ITEMS.forEachIndexed { i, item ->
-                val slot = FrameLayout(this)
-                slot.contentDescription = tr(item.labelKey)
-                val circle = FrameLayout(this)
-                circle.addView(TextView(this).apply {
-                    text = item.glyph
-                    textSize = 22f
-                    setTextColor(ACCENT)
-                    gravity = Gravity.CENTER
-                }, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ))
-                slot.addView(circle, FrameLayout.LayoutParams(
-                    dp(56), dp(56)
-                ).apply { gravity = Gravity.CENTER })
-                slot.setOnClickListener {
-                    if (HomeMenu.navigates(menuExpanded, i)) menuNavigate(item)
-                    else {
-                        menuExpanded = i
-                        paintMenu()
+                if (i % 2 == 0) {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
                     }
+                    menuGrid.addView(row, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { if (i > 0) topMargin = dp(10) })
+                    menuRow = row
                 }
-                menuRow.addView(slot, LinearLayout.LayoutParams(0, dp(72), 1f))
-                menuSlots.add(slot)
-                menuCircles.add(circle)
+                actionPill(menuRow!!, item.glyph, item.labelKey) { menuNavigate(item) }
             }
-            col.addView(menuWrap, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(72)
+            col.addView(menuGrid, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(18) })
-            paintMenu()
             flexSpacer(col)
 
             // Market section (§23, the owner's layout order):
-            // directly under the Home menu (§36; the Receive/
-            // Send/Swap pills before it) and above the Orien
-            // asset row. §24: the header row's
+            // directly under the Home menu (§36; §37's wide
+            // Receive/Send/Swap pills stand above the menu)
+            // and above the Orien asset row. §24: the header row's
             // centred "Market" title is GONE on the owner's word
             // — the row is now just the two menus that flanked
             // it, Activity (left) and QR (right), rendered as
@@ -3567,6 +3561,10 @@ class MainActivity : Activity() {
                     isAllCaps = false
                     textSize = 14.5f
                     setTextColor(ACCENT)
+                    // §37: the reference's Activity / QR pills
+                    // speak in gold serif italic, like the rest
+                    // of this card.
+                    typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                     minHeight = dp(48)
                     minWidth = dp(48)
                     setPadding(dp(14), 0, dp(14), 0)
@@ -3589,7 +3587,8 @@ class MainActivity : Activity() {
             homeMarketPrice = TextView(this).apply {
                 textSize = 17f
                 setTextColor(PRIMARY)
-                setTypeface(typeface, Typeface.BOLD)
+                // §37: bold serif, as the reference's price line.
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(10), 0, 0)
             }
@@ -3597,6 +3596,7 @@ class MainActivity : Activity() {
             homeMarketTrade = TextView(this).apply {
                 textSize = 13.5f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(3), 0, 0)
             }
@@ -3604,6 +3604,7 @@ class MainActivity : Activity() {
             homeMarketOffers = TextView(this).apply {
                 textSize = 13.5f
                 setTextColor(SECONDARY)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(3), 0, 0)
             }
@@ -3631,12 +3632,16 @@ class MainActivity : Activity() {
                 text = "Orien"
                 textSize = 17.5f
                 setTextColor(PRIMARY)
-                setTypeface(typeface, Typeface.BOLD)
+                // §37: the coin list speaks in the reference's
+                // serif — names bold, tickers/addresses and the
+                // fiat values italic, the balances upright.
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             })
             ornNames.addView(TextView(this).apply {
                 text = "ORN"
                 textSize = 14f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
             })
             ornRow.addView(ornNames, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             val ornValues = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -3644,12 +3649,14 @@ class MainActivity : Activity() {
                 text = "—"
                 textSize = 17.5f
                 setTextColor(PRIMARY)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
                 gravity = Gravity.END
             }
             ornValues.addView(homeAssetBalance)
             homeAssetUsd = TextView(this).apply {
                 textSize = 14.5f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.END
             }
             ornValues.addView(homeAssetUsd)
@@ -3688,12 +3695,13 @@ class MainActivity : Activity() {
                 text = "Solana"
                 textSize = 17.5f
                 setTextColor(PRIMARY)
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             })
             homeSolSub = TextView(this).apply {
                 text = tr("sol_link_cta")
                 textSize = 14f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
             }
             solNames.addView(homeSolSub)
             solRow.addView(solNames, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -3702,12 +3710,14 @@ class MainActivity : Activity() {
                 text = "—"
                 textSize = 17.5f
                 setTextColor(PRIMARY)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
                 gravity = Gravity.END
             }
             solValues.addView(homeSolBalance)
             homeSolFiat = TextView(this).apply {
                 textSize = 14.5f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                 gravity = Gravity.END
             }
             solValues.addView(homeSolFiat)
@@ -3751,12 +3761,13 @@ class MainActivity : Activity() {
                 text = tr("browser")
                 textSize = 17f
                 setTextColor(PRIMARY)
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             })
             browserNames.addView(TextView(this).apply {
                 text = tr("browser_sub")
                 textSize = 14f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
             })
             browserRow.addView(browserNames, LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
@@ -3793,12 +3804,13 @@ class MainActivity : Activity() {
                 text = tr("explorer")
                 textSize = 17f
                 setTextColor(PRIMARY)
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             })
             explorerNames.addView(TextView(this).apply {
                 text = tr("explorer_sub")
                 textSize = 14f
                 setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
             })
             explorerRow.addView(explorerNames, LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
@@ -4559,6 +4571,17 @@ class MainActivity : Activity() {
             }
         }
         body(c, tr("swap_card_open"), ACCENT, 14f)
+        // §37 (v0.9.2): the preview speaks in the reference's
+        // serif — the title bold, the offer lines and the
+        // closing lines italic. The texts themselves, the
+        // top-five cut and the "…and N more" line are §22's,
+        // unchanged; only the typeface follows the restyle.
+        for (i in 0 until c.childCount) {
+            val tv = c.getChildAt(i) as? TextView ?: continue
+            tv.typeface = Typeface.create(
+                Typeface.SERIF, if (i == 0) Typeface.BOLD else Typeface.ITALIC
+            )
+        }
     }
 
     /** The Receive screen (§19): the address as text with Copy and

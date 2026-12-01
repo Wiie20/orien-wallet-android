@@ -77,6 +77,16 @@ import java.math.BigInteger
  * expanded pill's on-screen geometry, plus the 3 new keys in
  * all sixteen tables). No new screens: the menu routes to
  * existing ones, so the routing checks stand unchanged.
+ * §37 (v0.9.2) narrows the menu to four items — Send,
+ * Receive, Exchange, Apps (owner's correction, 1 Dec 22:11
+ * WIB): Articles and Settings leave the menu; Settings is
+ * still reached from Home's header gear, which the routing
+ * checks above already pin (Settings -> Home). The owner's
+ * second correction (1 Dec 22:21 WIB) then removed the
+ * round shape: the menu is wide labelled pills now, one
+ * tap navigates, so the tap state machine and the pill
+ * geometry checks are replaced by destination checks —
+ * each item names the NavGraph screen its pill opens.
  */
 fun main() {
     feeChecks()
@@ -1608,24 +1618,31 @@ private fun networkChecks() {
     println("Network checks PASSED (member store + tombstones + referral rules + profile helpers + link money rule + 118 keys x16)")
 }
 
-/** The Home menu (§36, v0.9.0): the six items in the desktop
+/** The Home action menu (§37, v0.9.2): four wide labelled
+ * pills — Send, Receive, Exchange, Apps — in the desktop
  * menu's order, each with its Strings key (present in all
- * sixteen tables) and a glyph; the tap state machine — the
- * first tap expands, a tap on the open item navigates, a tap
- * on any other item only moves the expansion; and the
- * expanded pill's geometry — left-anchored while it fits,
- * right-anchored at the screen's edge, always fully inside
- * the frame. */
+ * sixteen tables) and a glyph; and the destinations: each
+ * item names the NavGraph screen its pill opens (the Send
+ * flow, Receive, the Swap screen, the in-app Browser),
+ * all four real screens and all four different. The §36
+ * tap-to-expand state machine and pill geometry are gone
+ * with the round shape (owner's second §37 correction,
+ * 1 Dec 22:21 WIB): a pill shows its label and one tap
+ * navigates, so there is nothing left to pin there. */
 private fun menuChecks() {
     check(
         HomeMenu.ITEMS.map { it.labelKey } ==
-            listOf("send", "receive", "exchange", "articles", "apps", "settings"),
-        "home menu items/order (§36), was ${HomeMenu.ITEMS.map { it.labelKey }}"
+            listOf("send", "receive", "exchange", "apps"),
+        "home menu items/order (§37), was ${HomeMenu.ITEMS.map { it.labelKey }}"
     )
-    check(HomeMenu.ITEMS.size == 6, "exactly six home menu items")
+    check(HomeMenu.ITEMS.size == 4, "exactly four home menu items (§37)")
     check(
-        HomeMenu.ITEMS.map { it.labelKey }.distinct().size == 6,
+        HomeMenu.ITEMS.map { it.labelKey }.distinct().size == 4,
         "menu label keys must be unique"
+    )
+    check(
+        HomeMenu.ITEMS.none { it.labelKey == "articles" || it.labelKey == "settings" },
+        "Articles and Settings are out of the menu (§37)"
     )
     for (item in HomeMenu.ITEMS) {
         check(item.glyph.isNotBlank(), "menu glyph for ${item.labelKey} must not be blank")
@@ -1640,28 +1657,30 @@ private fun menuChecks() {
             )
         }
     }
+    check(
+        HomeMenu.ITEMS.map { it.glyph }.distinct().size == 4,
+        "menu glyphs must be unique"
+    )
 
-    // The tap state machine.
-    for (i in HomeMenu.ITEMS.indices) {
-        check(!HomeMenu.navigates(-1, i), "first tap on item $i expands, never navigates")
-        check(HomeMenu.navigates(i, i), "a tap on the open item $i navigates")
-        for (j in HomeMenu.ITEMS.indices) {
-            if (j != i) check(
-                !HomeMenu.navigates(i, j),
-                "a tap on item $j while $i is open only moves the expansion"
-            )
-        }
+    // The destinations (§37): the four pills open the Send
+    // flow, Receive, the Swap screen and the Browser —
+    // the same flows the §36 round buttons reached.
+    check(
+        HomeMenu.ITEMS.map { it.dest } ==
+            listOf("SEND", "RECEIVE", "SWAP", "BROWSER"),
+        "home menu destinations (§37), was ${HomeMenu.ITEMS.map { it.dest }}"
+    )
+    check(
+        HomeMenu.ITEMS.map { it.dest }.distinct().size == 4,
+        "menu destinations must be unique"
+    )
+    val screenNames = Screen.values().map { it.name }
+    for (item in HomeMenu.ITEMS) {
+        check(
+            item.dest in screenNames,
+            "menu destination ${item.dest} must be a real NavGraph screen"
+        )
     }
 
-    // Pill geometry on a 360dp-wide frame with six 60dp slots.
-    check(HomeMenu.pillLeft(0, 60, 140, 360) == 0, "the first item's pill starts at its slot's left edge")
-    check(HomeMenu.pillLeft(60, 60, 140, 360) == 60, "a pill that fits anchors to the slot's left edge")
-    check(HomeMenu.pillLeft(300, 60, 140, 360) == 220, "the last item's pill right-anchors inside the frame")
-    for (slot in HomeMenu.ITEMS.indices) {
-        val left = HomeMenu.pillLeft(slot * 60, 60, 150, 360)
-        check(left >= 0 && left + 150 <= 360, "the pill for slot $slot stays on screen, was $left")
-    }
-    check(HomeMenu.pillLeft(300, 60, 400, 360) == 0, "a pill wider than the frame pins to the left edge")
-
-    println("Home menu checks PASSED (6 items + tap state machine + pill geometry + 3 keys x16)")
+    println("Home menu checks PASSED (4 pill items + destinations + keys x16)")
 }
