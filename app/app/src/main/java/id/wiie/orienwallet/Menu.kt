@@ -1,9 +1,9 @@
 package id.wiie.orienwallet
 
 /**
- * The Home action menu (§37, v0.9.2; §38, v0.9.3) — the
- * row of wide pills under the balance's action row:
- * Exchange and Apps.
+ * The Home action menu (§37, v0.9.2; §38, v0.9.3; §40,
+ * v0.9.5) — the row of wide pills under the balance's
+ * action row: Referrals and Apps.
  *
  * History, so the shape makes sense: §36 (v0.9.0) built
  * this menu as a row of ROUND buttons in the new style of
@@ -25,11 +25,24 @@ package id.wiie.orienwallet
  * receive. Masa ada 2 di home."): the desktop reference's
  * hero row above this menu already carries Receive / Send
  * / Swap, so the menu's own Send and Receive pills were
- * the same two doors twice. They are gone. The menu now
- * holds only the two destinations the hero row does NOT
+ * the same two doors twice. They are gone. The menu then
+ * held only the two destinations the hero row did NOT
  * have — Exchange and Apps — as one row of two wide pills.
  * No destination was lost: Send and Receive still stand
  * in the hero row, opening the very same screens.
+ *
+ * §40 (v0.9.5) removes the same kind of duplication one
+ * row up (owner's order, 2 Dec 2026 04:25 WIB): the
+ * menu's Exchange pill and the hero row's Swap pill were
+ * two doors to the ONE Swap screen. The Exchange pill is
+ * gone — Swap stands in the hero row alone — and its
+ * place in the menu is taken by REFERRALS: the §35
+ * Referrals screen, promoted to Home. The standalone
+ * Referrals row on the Settings screen is removed with
+ * it (§40 in MainActivity) — Referrals keeps its door
+ * inside the Orien Network account screen. The Referrals
+ * screen itself is untouched — including its sign-in
+ * gate, which is the same flow whichever door opens it.
  *
  * Articles and Settings are not menu items: Settings
  * stays on the header gear (top-right, as in the desktop
@@ -43,19 +56,18 @@ package id.wiie.orienwallet
  * owns the item set those views follow. Each item names
  * its destination screen ([HomeMenuItem.dest], a Nav.kt
  * Screen name) so the check can prove every pill lands on
- * a real screen: EXCHANGE → the Swap screen (the app's
- * exchange), APPS → the in-app Browser (the app's web
- * surface, as the desktop's Apps opens its web view). No
- * mining anywhere in this menu, and no item is a dead
- * button.
+ * a real screen: REFERRALS → the Referrals screen (§35),
+ * APPS → the in-app Browser (the app's web surface, as
+ * the desktop's Apps opens its web view). No mining
+ * anywhere in this menu, and no item is a dead button.
  */
 enum class HomeMenuItem(val labelKey: String, val glyph: String, val dest: String) {
-    EXCHANGE("exchange", "⇄", "SWAP"),
+    REFERRALS("ref_title", "✉", "REFERRALS"),
     APPS("apps", "⊞", "BROWSER")
 }
 
 object HomeMenu {
 
-    /** The two items (§38), in the desktop menu's order. */
+    /** The two items (§40), in the desktop menu's order. */
     val ITEMS: List<HomeMenuItem> = HomeMenuItem.values().toList()
 }

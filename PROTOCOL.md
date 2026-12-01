@@ -4223,3 +4223,162 @@ Bridge suite on the host: 19 passed, 0 failed, 1 ignored
   off-device render home-v093.png stands as the layout
   record. No device testing — the owner's phone is the
   real test, as with every release.
+
+## 40. v0.9.5 — Home follows the theme, Referrals moves to Home, Buy matches Sell (owner, 2 Dec 04:25–04:42 WIB)
+
+Four fixes, all ordered from the owner's phone on
+2 Dec 2026: the three entry-point changes (04:25 WIB),
+the Home theme fix (04:31 WIB, with a correction of
+which Referrals door goes), and Buy/Sell form parity
+(04:42 WIB, from screenshots of both post forms).
+versionCode 29 / versionName "0.9.5".
+
+### 40.1 The Home menu: Exchange out, Referrals in
+
+The hero row's Swap pill and the menu's Exchange pill
+were two doors to the ONE Swap screen (the §38 dedupe
+had removed Send/Receive from the menu for exactly
+this sin, one row down). The Exchange pill is removed;
+HomeMenu.ITEMS is now REFERRALS + APPS. The Referrals
+pill carries the existing ref_title label (all sixteen
+tables already held it) and the ✉ glyph, names
+Screen.REFERRALS as its destination, and routes to
+showReferrals() — whose built-in sign-in gate (the
+sign-in screen with signInReturnScreen = REFERRALS) is
+the same flow as entering via the Orien Network
+screens, so a signed-out user is routed through it
+unchanged. The swap/exchange screen itself is
+untouched; Swap stands in the hero row alone. The JVM
+menu checks are re-pinned to §40: items
+[ref_title, apps], destinations [REFERRALS, BROWSER],
+and an explicit pin that "exchange" is NOT a menu item
+any more. The now-uncalled "exchange" Strings key stays
+in the catalogues (the Swap screen's vocabulary; the
+key count below is unaffected either way — it was
+counted in the 608).
+
+### 40.2 The Settings Referrals row is removed
+
+Change 3 as first relayed named the Referrals door
+"inside Settings → Orien Network"; the owner's
+Settings screenshot (04:31 WIB) corrected it: the door
+he meant is the STANDALONE Referrals row on the
+Settings screen itself, directly under the Orien
+Network row. That row is removed from showSettings().
+The Referrals screen is untouched, and its OTHER door
+— the button beside Blocked inside the Orien Network
+account screen — stays, as does the Settings list's
+Orien Network row. Referrals' doors are now: the Home
+menu pill (§40.1) and the account-screen button.
+NavGraph is unchanged (REFERRALS' Back parent remains
+SETTINGS, as §35 pinned it).
+
+### 40.3 Home follows the active theme
+
+§37 forced Home onto the EMAS palette: show() ran
+`if (screen == Screen.HOME) appTheme = Themes.EMAS`
+after loadTheme(), so Home wore the desktop
+reference's bronze/gold whatever the picker held —
+while Settings itself rendered in the picked theme
+(the owner's phone: Ocean Blue picked, Settings blue,
+Home bronze). §40 deletes the override and its
+comment. Home now paints with the appTheme loadTheme()
+loaded from the picker, exactly like every other
+screen; the colour getters were always theme-driven,
+and line 1406 was the ONLY palette literal forced on
+any screen (the remaining 0xFF literals in
+MainActivity are the QR/icon whites and the PIN pad's
+own fixed palette, by design). The §37/§38 Home
+LAYOUT is untouched — serif tagline, big serif
+balance, wide pills, block order. EMAS remains a
+picker theme: choose it and Home is bronze by the
+user's own hand. All ten themes work; nothing in the
+fix names a theme. Verified off-device by
+render-home-v095.py (the §38 spec render, palette now
+taken from Themes.kt by theme id): home-v095-biru.png
+paints Home in Biru Samudra (deep ocean blues, sky
+accent — the owner's pick) and home-v095-ungu.png
+paints the identical layout in Ungu Orien; both show
+the Referrals + Apps menu row under the unchanged
+Receive / Send / Swap hero row.
+
+### 40.4 The Buy form matches the Sell form
+
+The post-a-buy form had only: You buy (ORN), You pay
+(SOL), refund address, Review offer — no USD toggle,
+no USD fields, no rate note. The sell form (§22) is
+the reference structure and is NOT modified by this
+release. showSwapPostBuy() is rewritten as its exact
+parallel:
+
+- solRates() at entry, then the SOL amounts / USD
+  amounts toggle row, driven by a new buyUsdMode state
+  (kept separate from sellUsdMode so each form
+  remembers its own mode), re-showing the form on
+  switch — the sell form's behaviour, verbatim shape.
+- Field order: You buy (ORN) → in SOL mode, You pay
+  (SOL); in USD mode, You pay (USD, total) → "…or a
+  price per ORN (USD)" → the board-rate note → refund
+  address + Paste address → Review offer.
+- The rate note is rate_from_board_buy: the sell
+  note's format, direction-adjusted — "…so you never
+  PAY more than the USD figure says." Three keys are
+  added for the buy side (you_pay_usd,
+  rate_from_board_buy, err_usd_figures_buy), each in
+  all sixteen tables: 608 → 611 keys per table.
+- The money math is the sell form's own: the USD
+  total goes through SwapMath.lamportsForUsd and the
+  per-ORN price through SwapMath.lamportsForPerOrnUsd
+  — the same functions, the same board rate
+  (boardSolUsd), the same FLOOR rounding to whole
+  lamports, so a posted buy never pays more than the
+  USD figure says. The reviewed-once rule is kept:
+  the summary card (fillOfferSummary, selling = false,
+  plus worth_note in USD mode) is computed once and
+  the post button posts exactly the reviewed amounts
+  while fieldKey() — now including the mode and both
+  USD fields — still matches. The minimum-offer rule
+  (10,000,000 lamports) and the error ladder mirror
+  Sell's, with err_buy_amount / err_refund keeping
+  their buy-side lines. nativeBoardPostBuy is called
+  exactly as before; no bridge change.
+
+### 40.5 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED — Language tables at 611 keys × 16 with the
+  §40 pins, the §40 Home menu checks, NavGraph
+  re-proved over the 53 screens, SwapMath's floor
+  rounding checks standing (the buy form's USD math
+  is those very functions).
+- Rust bridge suite on the host: 19 passed, 0 failed,
+  1 ignored — the bridge is untouched by this release.
+- Release APK built by build-release-apk-v095.sh:
+  6,570,091 bytes (byte-count coincidentally equal to
+  v0.9.4's; the content differs — the three §40.4 keys
+  are present in the DEX), SHA-256
+  a603b8055568388001ff0326550778de65f29536294126e534c96ef4d8e2f95c,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  versionCode 29 / versionName "0.9.5" (aapt badging).
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v095.py — the §21.4
+  pattern set + the §39 throwaway vector as documented
+  test material): 0 hits on the APK. The staging walk
+  reports 372 hits, every one of them documented test
+  material, identical in count and composition to
+  §39's: the §39 throwaway phrase's own word windows
+  in the two places §39 documents it (the bridge tests
+  and this file, 360), the §30 + §39 test secrets and
+  addresses across the tests, this file and the verify
+  scripts (11), and the one pre-existing harness
+  fixture of the owner's public Orien address in
+  UiLogicCheck.kt (1). The real wallet phrases, their
+  secrets, the second real address and the keystore
+  password match nowhere.
+- Home renders home-v095-biru.png / home-v095-ungu.png
+  (§40.3) stand as the layout + theme record. No
+  device testing — the owner's phone is the real
+  test, as with every release.

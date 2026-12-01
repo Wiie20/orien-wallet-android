@@ -1671,28 +1671,33 @@ private fun networkChecks() {
     println("Network checks PASSED (member store + tombstones + referral rules + profile helpers + link money rule + 118 keys x16)")
 }
 
-/** The Home action menu (§37, v0.9.2; §38, v0.9.3): wide
- * labelled pills in the desktop menu's order, each with
- * its Strings key (present in all sixteen tables) and a
- * glyph; and the destinations: each item names the
- * NavGraph screen its pill opens, all real screens and
- * all different. §37 shipped four pills (Send, Receive,
- * Exchange, Apps); §38 (owner, 1 Dec 22:52 WIB) cut the
- * menu to TWO — Exchange and Apps — because the hero row
- * above it already carries Receive / Send / Swap, and
- * Home showed Send and Receive twice. The checks below
- * pin the dedupe itself: send/receive must NOT be menu
- * items. The §36 tap-to-expand state machine and pill
- * geometry are gone with the round shape: a pill shows
- * its label and one tap navigates, so there is nothing
- * left to pin there. */
+/** The Home action menu (§37, v0.9.2; §38, v0.9.3; §40,
+ * v0.9.5): wide labelled pills in the desktop menu's
+ * order, each with its Strings key (present in all
+ * sixteen tables) and a glyph; and the destinations:
+ * each item names the NavGraph screen its pill opens,
+ * all real screens and all different. §37 shipped four
+ * pills (Send, Receive, Exchange, Apps); §38 (owner,
+ * 1 Dec 22:52 WIB) cut the menu to TWO — Exchange and
+ * Apps — because the hero row above it already carries
+ * Receive / Send / Swap, and Home showed Send and
+ * Receive twice. §40 (owner, 2 Dec 04:25 WIB) swaps
+ * Exchange for Referrals: the Exchange pill duplicated
+ * the hero row's Swap (one screen, two doors), and
+ * Referrals is promoted from the Orien Network screens
+ * to Home. The checks below pin both dedupes: send /
+ * receive / exchange must NOT be menu items — the hero
+ * row carries them. The §36 tap-to-expand state machine
+ * and pill geometry are gone with the round shape: a
+ * pill shows its label and one tap navigates, so there
+ * is nothing left to pin there. */
 private fun menuChecks() {
     check(
         HomeMenu.ITEMS.map { it.labelKey } ==
-            listOf("exchange", "apps"),
-        "home menu items/order (§38), was ${HomeMenu.ITEMS.map { it.labelKey }}"
+            listOf("ref_title", "apps"),
+        "home menu items/order (§40), was ${HomeMenu.ITEMS.map { it.labelKey }}"
     )
-    check(HomeMenu.ITEMS.size == 2, "exactly two home menu items (§38)")
+    check(HomeMenu.ITEMS.size == 2, "exactly two home menu items (§40)")
     check(
         HomeMenu.ITEMS.map { it.labelKey }.distinct().size == 2,
         "menu label keys must be unique"
@@ -1704,6 +1709,10 @@ private fun menuChecks() {
     check(
         HomeMenu.ITEMS.none { it.labelKey == "send" || it.labelKey == "receive" },
         "Send and Receive are out of the menu — the hero row carries them (§38)"
+    )
+    check(
+        HomeMenu.ITEMS.none { it.labelKey == "exchange" },
+        "Exchange is out of the menu — the hero row's Swap is the only exchange door (§40)"
     )
     for (item in HomeMenu.ITEMS) {
         check(item.glyph.isNotBlank(), "menu glyph for ${item.labelKey} must not be blank")
@@ -1723,13 +1732,14 @@ private fun menuChecks() {
         "menu glyphs must be unique"
     )
 
-    // The destinations (§38): the two pills open the Swap
-    // screen and the Browser — the two destinations the
-    // hero row does not already offer.
+    // The destinations (§40): the two pills open the
+    // Referrals screen and the Browser. (The Swap screen
+    // is the hero row's own door — §38's menu opened it
+    // too, and that duplication is what §40 removes.)
     check(
         HomeMenu.ITEMS.map { it.dest } ==
-            listOf("SWAP", "BROWSER"),
-        "home menu destinations (§38), was ${HomeMenu.ITEMS.map { it.dest }}"
+            listOf("REFERRALS", "BROWSER"),
+        "home menu destinations (§40), was ${HomeMenu.ITEMS.map { it.dest }}"
     )
     check(
         HomeMenu.ITEMS.map { it.dest }.distinct().size == 2,

@@ -780,6 +780,10 @@ class MainActivity : Activity() {
     /** The sell form's input mode (§22): false = native SOL
      * amounts, true = USD amounts converted at the board rate. */
     private var sellUsdMode: Boolean = false
+    /** The buy form's input mode (§40, v0.9.5): the same
+     * SOL/USD switch as the sell form's, kept separate so
+     * each form remembers its own mode. */
+    private var buyUsdMode: Boolean = false
     /** Which wallet's phrase the VIEW_PHRASE screen shows (§22):
      * remembered so Back-navigation re-entry rebuilds the same
      * wallet's screen. */
@@ -1392,18 +1396,19 @@ class MainActivity : Activity() {
         loadTheme()
         // §27: the language re-reads beside it, same rule.
         loadLanguage()
-        // §37 (v0.9.2, owner 1 Dec 22:29 WIB: "Bikin tampilan
-        // home jadi kaya yg ini tanpa ngurangin fitur home yg
-        // baru" — with the desktop Home's screenshot): Home
-        // wears the desktop's bronze/gold. While Home is the
-        // screen being built — and while its background paints
-        // run under it — the colour getters read the EMAS
-        // palette (Themes.kt's warm near-black browns + gold),
-        // whatever the theme picker holds. Every other screen
-        // build re-reads the picker's theme above, so no other
-        // screen changes; the picker's choice still governs
-        // the whole rest of the app exactly as before.
-        if (screen == Screen.HOME) appTheme = Themes.EMAS
+        // §37 (v0.9.2) forced Home onto the EMAS palette —
+        // the desktop reference's bronze/gold — whatever the
+        // theme picker held. §40 (v0.9.5, owner's order
+        // 2 Dec 04:31 WIB, from his phone: Settings → Theme
+        // says Ocean Blue and Settings itself renders blue,
+        // but Home stayed bronze) removes that override:
+        // Home now reads the SAME appTheme loadTheme() just
+        // loaded from the picker, like every other screen.
+        // The §37/§38 Home LAYOUT is untouched — serif
+        // tagline, big serif balance, wide pills, block
+        // order — only the colour SOURCE changes. Emas
+        // remains a picker theme like any other: choose it
+        // and Home is bronze again, by the user's own hand.
         this.screen = screen
         if (secure) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -3413,8 +3418,9 @@ class MainActivity : Activity() {
             // stretched ("Bikin lebih proporsional") — still
             // well past the 48dp touch minimum. They are the
             // ONLY Send / Receive / Swap doors on Home: the
-            // action menu below (§38: Exchange / Apps only)
-            // no longer repeats Send and Receive — the owner
+            // action menu below (§38: Exchange / Apps only;
+            // §40: Referrals / Apps) no longer repeats Send
+            // and Receive — the owner
             // flagged the duplication on his real phone
             // (1 Dec 22:52 WIB: "Perbaiki send receive. Masa
             // ada 2 di home.").
@@ -3482,9 +3488,13 @@ class MainActivity : Activity() {
             // step.
             //
             // §38 (v0.9.3): the menu is ONE ROW OF TWO pills
-            // — Exchange / Apps (HomeMenu.ITEMS, destinations
-            // pinned by the JVM check) — routed by
-            // menuNavigate below. §37 shipped a 2x2 grid of
+            // (HomeMenu.ITEMS, destinations pinned by the
+            // JVM check) — routed by menuNavigate below.
+            // §40 (v0.9.5): the two pills are Referrals /
+            // Apps — the Exchange pill duplicated the hero
+            // row's Swap (one screen, two doors), so it is
+            // gone and Referrals takes its place. §37
+            // shipped a 2x2 grid of
             // four (Send / Receive / Exchange / Apps), which
             // put a second Send and a second Receive on Home
             // under the hero row's own; the owner flagged
@@ -3517,7 +3527,12 @@ class MainActivity : Activity() {
             // the action row, in one-thumb reach.
             fun menuNavigate(item: HomeMenuItem) {
                 when (item) {
-                    HomeMenuItem.EXCHANGE -> showSwap()
+                    // §40 (v0.9.5): the Referrals pill opens
+                    // the §35 Referrals screen itself — its
+                    // built-in sign-in gate (the same flow as
+                    // entering via Settings → Orien Network)
+                    // handles a signed-out user.
+                    HomeMenuItem.REFERRALS -> showReferrals()
                     HomeMenuItem.APPS -> showBrowser()
                 }
             }
@@ -7272,15 +7287,67 @@ class MainActivity : Activity() {
             showBoardSignIn()
             return
         }
+        solRates() // a persisted board SOL/USD counts for USD mode (§22)
         show(Screen.SWAP_POST_BUY, secure = false) { col ->
             title(col, tr("post_buy_title"))
             body(col, tr("post_buy_body"), SECONDARY, 15.5f)
+            // Input mode (§40, v0.9.5): the buy form carries
+            // the sell form's switch, exactly — native SOL
+            // amounts, or USD amounts converted at the board's
+            // live SOL/USD. Before §40 the buy form had no USD
+            // mode at all; the owner ordered parity with Sell
+            // (2 Dec 04:42 WIB).
+            val modeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(8))
+            }
+            val modeLp = { first: Boolean ->
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (!first) leftMargin = dp(8)
+                }
+            }
+            modeRow.addView(styledButton(tr("sol_amounts"), filled = !buyUsdMode) {
+                if (buyUsdMode) {
+                    buyUsdMode = false
+                    showSwapPostBuy()
+                }
+            }, modeLp(true))
+            modeRow.addView(styledButton(tr("usd_amounts"), filled = buyUsdMode) {
+                if (!buyUsdMode) {
+                    buyUsdMode = true
+                    showSwapPostBuy()
+                }
+            }, modeLp(false))
+            col.addView(modeRow)
+
             body(col, tr("you_buy_orn"), PRIMARY, 16f)
             val ornField = textField(col, "0.0",
                 InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-            body(col, tr("you_pay_sol"), PRIMARY, 16f)
-            val solField = textField(col, "0.0",
-                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+            var solField: EditText? = null
+            var usdTotalField: EditText? = null
+            var usdPriceField: EditText? = null
+            val rate = boardSolUsd
+            if (buyUsdMode) {
+                if (rate == null) {
+                    body(col, tr("usd_no_price"), AMBER, 15f)
+                } else {
+                    body(col, tr("you_pay_usd"), PRIMARY, 16f)
+                    usdTotalField = textField(col, "0.00",
+                        InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+                    body(col, tr("or_price_per_orn"), PRIMARY, 16f)
+                    usdPriceField = textField(col, "0.00",
+                        InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+                    body(
+                        col,
+                        trf("rate_from_board_buy", String.format(Locale.US, "$%.2f", rate)),
+                        MUTED, 14f
+                    )
+                }
+            } else {
+                body(col, tr("you_pay_sol"), PRIMARY, 16f)
+                solField = textField(col, "0.0",
+                    InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+            }
             body(col, tr("refund_label"), PRIMARY, 16f)
             val refundField = textField(col, tr("solana_address"),
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
@@ -7288,22 +7355,53 @@ class MainActivity : Activity() {
             val error = errorLabel(col)
             val summarySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             col.addView(summarySlot)
-            // Reviewed once, posted exactly (§22, mirroring the
-            // sell form): the summary card in plain words first,
-            // then the single confirm posts what it showed.
+            // The reviewed offer, computed ONCE (the sell
+            // form's §22 rule, unchanged): the post button
+            // posts exactly these amounts, and only while the
+            // form still says what was reviewed — the USD
+            // figures go through the SAME SwapMath as Sell,
+            // lamports rounded DOWN, so a posted buy never
+            // pays more than the USD figure says.
             var reviewedOrn: String? = null
             var reviewedLamports: Long? = null
             var reviewedKey: String? = null
             fun fieldKey(): String = listOf(
-                ornField.text.toString(), solField.text.toString(), refundField.text.toString()
+                ornField.text.toString(),
+                solField?.text?.toString() ?: "",
+                usdTotalField?.text?.toString() ?: "",
+                usdPriceField?.text?.toString() ?: "",
+                refundField.text.toString(),
+                buyUsdMode.toString()
             ).joinToString("|")
             button(col, tr("review_offer"), filled = true) {
                 val orn = ornToUnits(ornField.text.toString())
-                val lamports = solToLamports(solField.text.toString())?.toLongOrNull()
                 val refund = refundField.text.toString().trim()
+                val lamports: Long? = when {
+                    orn == null -> null
+                    !buyUsdMode -> solToLamports(solField?.text?.toString() ?: "")?.toLongOrNull()
+                    rate == null -> null
+                    !usdTotalField?.text.isNullOrEmpty() -> SwapMath.lamportsForUsd(
+                        usdTotalField!!.text.toString().toDoubleOrNull() ?: -1.0, rate
+                    )
+                    !usdPriceField?.text.isNullOrEmpty() -> SwapMath.lamportsForPerOrnUsd(
+                        usdPriceField!!.text.toString().toDoubleOrNull() ?: -1.0,
+                        orn.toLongOrNull() ?: -1L, rate
+                    )
+                    else -> null
+                }
                 when {
-                    orn == null -> error.text = tr("err_buy_amount")
-                    lamports == null -> error.text = tr("err_sol_price")
+                    orn == null ->
+                        error.text = tr("err_buy_amount")
+                    buyUsdMode && rate == null ->
+                        error.text = tr("err_usd_unavailable")
+                    buyUsdMode && usdTotalField?.text.isNullOrEmpty() && usdPriceField?.text.isNullOrEmpty() ->
+                        error.text = tr("err_usd_figures_buy")
+                    lamports == null ->
+                        error.text = if (buyUsdMode) {
+                            tr("err_usd_invalid")
+                        } else {
+                            tr("err_sol_price")
+                        }
                     lamports < 10_000_000 -> error.text = tr("err_min_swap")
                     refund.isEmpty() -> error.text = tr("err_refund")
                     else -> {
@@ -7315,6 +7413,13 @@ class MainActivity : Activity() {
                         val c = card(summarySlot)
                         body(c, tr("check_offer"), PRIMARY, 17f)
                         fillOfferSummary(c, orn, lamports, selling = false)
+                        if (buyUsdMode) {
+                            body(
+                                c,
+                                tr("worth_note"),
+                                MUTED, 14f
+                            )
+                        }
                         button(c, tr("post_buy_offer"), filled = true) { btn ->
                             if (fieldKey() != reviewedKey) {
                                 error.text = tr("form_changed")
@@ -8695,10 +8800,14 @@ class MainActivity : Activity() {
             // §34: the address book's row returns under the PIN
             // row — its §20 place in this list — with the book.
             button(col, tr("address_book")) { bookPicker = false; showAddressBook() }
-            // Orien Network (§35): the account and referrals —
-            // Settings is their desktop home too.
+            // Orien Network (§35): the account — Settings is
+            // its desktop home too.
             button(col, tr("net_title")) { showNetworkAccount() }
-            button(col, tr("ref_title")) { showReferrals() }
+            // §40 (v0.9.5, owner's order): the standalone
+            // Referrals row that stood here is GONE —
+            // Referrals moved to the Home menu. The screen
+            // itself is untouched, and its door inside the
+            // Orien Network account screen above stays.
             val about = card(col)
             body(about, trf("wallet_version", versionText()), PRIMARY, 16f)
             val activeEntry = walletEntries.firstOrNull { it.id == activeWalletId }
