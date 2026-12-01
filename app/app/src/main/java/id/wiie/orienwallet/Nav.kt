@@ -66,6 +66,14 @@ package id.wiie.orienwallet
  * (Back leaves the app from the pad, never routes around the
  * gate) and PIN is the Settings child for the app PIN. The
  * address book does NOT return.
+ *
+ * v0.7.0 (§34): the owner's desktop-parity order reverses the
+ * book's half of §32 — ADDRESS_BOOK and ADDRESS_EDIT return,
+ * with the [parent] bookPicker flag and their §20 routing
+ * (the picker returns to SEND, the book itself to HOME;
+ * ADDRESS_EDIT to the book). EXPLORER joins as a Home child
+ * and EXPLORER_DETAIL (an address or checkpoint page) as its
+ * child. PIN and LOCK are untouched.
  */
 enum class Screen {
     FIRST_RUN, SHOW_PHRASE, CONFIRM_PHRASE, RESTORE, MIGRATION, DELETE_CONFIRM,
@@ -76,7 +84,8 @@ enum class Screen {
     WALLETS, WALLET_EDIT, WALLET_REMOVE, BROWSER, CURRENCY, QR, THEME, LANGUAGE,
     SOLANA, SOLANA_PHRASE, SOLANA_CONFIRM, SOLANA_RESTORE, SOLANA_RECEIVE,
     SOLANA_SEND, SOLANA_SEND_CONFIRM, SOLANA_SEND_RESULT, SOLANA_VIEW_PHRASE,
-    PIN, LOCK
+    PIN, LOCK,
+    ADDRESS_BOOK, ADDRESS_EDIT, EXPLORER, EXPLORER_DETAIL
 }
 
 object NavGraph {
@@ -92,7 +101,8 @@ object NavGraph {
     fun parent(
         screen: Screen,
         deleteFromMigration: Boolean,
-        addingWallet: Boolean = false
+        addingWallet: Boolean = false,
+        bookPicker: Boolean = false
     ): Screen? =
         when (screen) {
             // Roots: Back leaves the app from here, and only here.
@@ -109,7 +119,14 @@ object NavGraph {
             // straight Home (§23: Home is the only hub now).
             Screen.SEND, Screen.HISTORY, Screen.RECEIVE, Screen.SETTINGS,
             Screen.SWAP, Screen.MARKET, Screen.WALLETS, Screen.BROWSER,
-            Screen.QR, Screen.SOLANA -> Screen.HOME
+            Screen.QR, Screen.SOLANA, Screen.EXPLORER -> Screen.HOME
+            // The Explorer's detail pages (§34).
+            Screen.EXPLORER_DETAIL -> Screen.EXPLORER
+            // The address book (§20, restored §34): the Send
+            // picker returns to Send; the book itself, reached
+            // from Settings, returns Home — its §20 routing.
+            Screen.ADDRESS_BOOK -> if (bookPicker) Screen.SEND else Screen.HOME
+            Screen.ADDRESS_EDIT -> Screen.ADDRESS_BOOK
             // Solana (§30): the account screen's family.
             Screen.SOLANA_PHRASE, Screen.SOLANA_RESTORE, Screen.SOLANA_RECEIVE,
             Screen.SOLANA_SEND, Screen.SOLANA_VIEW_PHRASE,

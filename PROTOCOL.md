@@ -3260,3 +3260,196 @@ were.
   (aapt-verified).
 - No device testing — the owner's phone is the real test, as
   with every release. Not uploaded, not published.
+
+## §34 — v0.7.0 (versionCode 22): desktop parity PHASE 1 — the address book RETURNS on desktop rules, the ORN/SOL price chart, and the Explorer / Network screen (owner's orders 1 Dec 2026 07:38–07:44 WIB)
+
+The owner's order, in his own words across four messages:
+"Update wallet orien gua. Tambahin semua fitur yg ada di
+linux wallet" — then the two scope rulings that bound it:
+"Kecuali fitur mining" / "Jangan dipasang fitur mining.
+Sisanya pasang" (every desktop feature EXCEPT mining — the
+§29 wallet-mining ban stands untouched), and, on the one
+feature that collided with a standing decision of his,
+"Skip seal — tetap no-lock + PIN kayak sekarang" (the
+desktop's password seal + biometrics are NOT installed: the
+§17 no-lock storage and the §33 4-digit UI-gate PIN are
+exactly as they were; nothing in this release touches the
+PIN or seal machinery at all). A gap mapping against the
+desktop source (v1.9.40 snapshot; live 1.9.48) found 16
+missing features; this release is PHASE 1 — the three the
+owner's build order put first. The rest (Network account +
+referrals, Marketplace, community/messages, Jupiter swap,
+funded/book orders, BTC swaps, Theme Store, device pairing,
+background running + swap auto-approval, in-app articles,
+signed auto-update + notifications) are later phases, not
+silently dropped.
+
+Before the features: the release first re-established the
+source truth. The GitHub staging tree had stopped at v0.6.1
+(its README still said so; its MainActivity still carried
+the book §32 removed) while the shipped app was v0.6.3 —
+the v0.6.3 GitHub release had been published from the
+working tree without the tree being pushed. This release
+syncs staging to the working tree's reality (below), so the
+published source is the shipped source again.
+
+### 1. The address book returns — on the DESKTOP's rules
+
+§32 removed the §20 book; §33 kept it out. The parity order
+reverses that for the book only. The restored book is NOT a
+resurrection of the old data: §32 deleted address-book.json
+at every start, and this release removes that wipe (the
+onCreate comment records the change) — an upgrading phone
+starts the new book EMPTY, and nothing of the old book can
+come back.
+
+What is restored, in its §20 lives: the Settings row (under
+the PIN row, its old place), the Send screen's picker button
+(Paste / Address book / Scan QR, three across again), the
+name labelling of Send's Recents and of History rows (with
+the name as a History search haystack and in the repaint
+signature), and the post-send "save this address?" offer on
+the final result.
+
+What is NEW relative to §20 — the reason the book's logic
+moved into a pure `Contacts.kt`: the rules are now the
+DESKTOP wallet's (apps/wallet/src/contacts.rs), because
+parity is the point of the phase:
+
+- a contact is a trimmed, non-empty name of at most 40
+  characters for one canonical Orien address;
+- no two contacts share an address, and none share a name
+  (case-insensitive); a refusal NAMES the other contact,
+  exactly as the desktop's errors do, in the tables' words
+  (five new keys: book_name_empty, book_name_long,
+  book_dup_address, book_dup_name + the shared
+  address_invalid);
+- the list is kept sorted by name, case-insensitively;
+- every entry carries an `updated` seconds stamp, so a
+  later phase can merge books across devices newest-wins
+  and hang Orien Network members off the same store, the
+  way the desktop's Book does — the data design does not
+  wall off the Network phase (member enrichment itself is
+  NOT in this phase; the book is local contacts only);
+- the store stays address-book.json, written by
+  Contacts.serialize and read by a tolerant scan (the
+  Recents pattern), so a torn file degrades to the entries
+  that still scan.
+
+And one addition the §20 book never had: a search field at
+the top of the book screen filters by name or address —
+in the picker life that is the "search by name in Send"
+the parity spec asks for; the query survives the edit
+round trip. The edit screen validates the address through
+the bridge as before, then applies Contacts.validate —
+including on the post-send offer, which §20 saved without
+the duplicate checks.
+
+Navigation: ADDRESS_BOOK and ADDRESS_EDIT return to
+NavGraph with the bookPicker flag and their §20 routing
+(picker → SEND, book → HOME, edit → ADDRESS_BOOK). No
+in-app Back buttons return with them (§32 stands — the
+old screens' Back buttons were not restored).
+
+### 2. The ORN/SOL price chart (Market screen)
+
+The desktop wallet's chart — "ORN / SOL price chart",
+"Completed swap prices over time" — drawn from the board
+history the app already fetches for its last-trade line
+(GET /api/market/swaps/history, via the bridge's
+nativeBoardHistory; no new endpoint, no new dependency).
+updatePriceFromBoard now also parses every history row
+into ChartMath points: SOL swaps with two positive legs,
+price = lamports per ORN unit, oldest first, capped at
+120. The Market screen gains a chart card under its price
+card: the latest price line, the window's first-to-last
+change coloured by the owner's delta convention (plus
+#0e7a3d, minus #c4000f — the same colours the Explorer's
+validator status uses), and the line itself as a Canvas
+bitmap rendered off the UI thread (the QrPixels pattern),
+rebuilt only when the points change so the 30 s poll
+never flickers it. All scaling is ChartMath's, pinned by
+the JVM check; an empty history says so in words
+(chart_empty). The Home screen's market section is
+unchanged — the chart lives on Market, where the desktop
+keeps it.
+
+### 3. Explorer / Network
+
+A new Home entry card (the Browser card's shape, under it)
+opens EXPLORER; EXPLORER_DETAIL sits beneath it in
+NavGraph. The data is the public explorer's — the same
+read-only API the desktop wallet's explorer pages use
+(orien.network /api/explorer/…, fetched directly over
+HTTPS like the CoinGecko rates; no bridge change, no new
+permission):
+
+- overview: the current epoch, ORN released, wallets
+  holding ORN, the network hashrate and the last hour's
+  miners; the validator list (name, endpoint, up/down in
+  the owner's delta colours, stake, checkpoint agreement);
+  the newest checkpoints (epoch, time, released, payments,
+  digest) — the overview embeds them;
+- top wallets: the ten largest holders with balances and
+  supply shares;
+- search: an address (canonical 64-hex) opens its page —
+  balance, staked, payments made, recent activity with the
+  history kind labels, and the book's name when the owner
+  has one saved; a bare number opens that checkpoint —
+  its hour's figures, its state and digest fingerprints,
+  and the validators of its hour with their agreement; any
+  other text is handed to the explorer as a name for it to
+  resolve, exactly as its own pages do. A 404 shows the
+  not-found line; a failed fetch shows the unreachable
+  line; no state ever renders as a blank or a "null".
+
+Read-only in the strong sense: the screen starts nothing,
+signs nothing and submits nothing. The network's hashrate
+is a displayed figure, as on the desktop's Network tab —
+this is not a mining feature, and no miner exists anywhere
+in the app.
+
+### Strings
+
+501 keys per table (452 + 49): the 14 book keys §32
+removed, restored verbatim from their §20 texts in all
+sixteen languages; 5 book additions (search hint + the
+desktop-rule refusals), 5 chart keys and 25 explorer keys,
+authored in all sixteen. The Language suite proves the
+set in every table, placeholders matching English.
+
+### Verification
+
+- JVM harness: ALL CHECKS PASSED — FeeMath, USD, NavGraph
+  (48 screens, incl. the book's picker routing and the
+  Explorer chain), PullTracker, Recents, Wallets,
+  Currencies, SwapMath, QrPixels, Price ladder, Theme
+  (10 palettes), Language (16 tables of 501 keys), Chooser,
+  RefreshGate, Solana, PIN (untouched, still exactly-4),
+  Contacts (the desktop save rules mirrored from
+  contacts.rs' own cases: canonicalisation, rename-in-
+  place, every refusal, search, the escaped-name store
+  round trip, a legacy entry without `updated`), Chart
+  (point extraction, +50% change case, padded-box scaling,
+  flat-window centring, the 120-point cap), Explorer
+  (hashrate ladder incl. the live 1.45 MH/s figure, share
+  and count formats, search routing).
+- Release build: BUILD SUCCESSFUL;
+  `orien-wallet-release-v070.apk`, 6,438,015 bytes,
+  SHA-256
+  27b72e9dd6555e820ea0b4d488dd37de6aa8bc28f63479c2a7aa76f968549529.
+- Secret scan (`secret-scan-v070.py`, the standing method:
+  927 patterns over the raw APK and each of its 33 zip
+  entries): **0 hits**.
+- Certificate: apksigner signer SHA-256
+  `fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b`
+  — the standing release certificate, unchanged, so v0.7.0
+  updates v0.6.3 in place.
+- Permissions (aapt badging): INTERNET + CAMERA only —
+  unchanged. versionCode 22 / versionName "0.7.0"
+  (aapt-verified).
+- No device testing — the owner's phone is the real test,
+  as with every release. In particular the chart's on-
+  device rendering, the explorer's live reads on the
+  phone's network, and the restored book's flows are
+  proven here only to the harness + build level.

@@ -37,5 +37,5 @@ echo "packaging liborien_bridge.so ($(stat -c%s "$SO") bytes)"
 #    which stays untouched: the output name is versioned.
 cd $BASE/app
 $BASE/toolchain/gradle/bin/gradle assembleRelease --no-daemon -Djava.net.preferIPv4Stack=true "$@"
-cp app/build/outputs/apk/release/app-release.apk $BASE/orien-wallet-release-v060.apk
-ls -la $BASE/orien-wallet-release-v060.apk
+cp app/build/outputs/apk/release/app-release.apk $BASE/orien-wallet-release-v070.apk
+ls -la $BASE/orien-wallet-release-v070.apk

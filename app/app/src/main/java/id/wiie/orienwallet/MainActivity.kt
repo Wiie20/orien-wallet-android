@@ -106,6 +106,33 @@ import java.util.concurrent.TimeUnit
  * removes the Wallets row from Settings (the screen itself, and
  * its Home-pill access, are untouched).
  *
+ * v0.7.0 (§34) — PHASE 1 of the owner's desktop-parity order
+ * (1 Dec 2026: "Tambahin semua fitur yg ada di linux wallet" —
+ * every Linux desktop wallet feature, MINING EXCEPTED by his
+ * own word, and the password seal + biometrics SKIPPED by his
+ * own word: the §17/§33 posture — no-lock storage, the 4-digit
+ * PIN as a UI gate only — is untouched, and nothing in this
+ * release goes near the PIN or seal machinery). Three features
+ * land: (1) THE ADDRESS BOOK RETURNS — the §32 reversal is
+ * itself reversed for the book only — rebuilt on the DESKTOP
+ * contacts rules (Contacts.kt: name ≤ 40 chars, unique name
+ * and address, sorted by name, an `updated` stamp per entry),
+ * with the §20 lives restored (Settings row, the Send picker,
+ * name labelling in Recents and History, the post-send save
+ * offer) plus a name/address search the picker and the book
+ * share; §32 deleted the old book's file, so the book starts
+ * empty — nothing is resurrected. (2) THE ORN/SOL PRICE CHART
+ * on the Market screen: completed-swap prices over time from
+ * the board history the price poll already fetches, drawn on
+ * a Canvas from ChartMath's scaling, the change line coloured
+ * by the owner's delta convention (plus #0e7a3d, minus
+ * #c4000f). (3) THE EXPLORER / NETWORK screen: the public
+ * explorer's validators, latest checkpoints with their state
+ * and digest fingerprints, top wallets, hashrate and released
+ * supply, plus address / checkpoint / name search — read-only
+ * network data, displayed only; it starts nothing and submits
+ * nothing, and it is not a mining feature.
+ *
  * OWNER OVERRIDE (29 Nov 2026, §18.8): the phrase MAY be copied, but
  * only by an explicit tap on the "Copy phrase" button on the two
  * FLAG_SECURE phrase screens (create backup + view phrase) — never
@@ -400,6 +427,31 @@ class MainActivity : Activity() {
             swapHandler.postDelayed(this, 30_000)
         }
     }
+
+    // Address book state (§20, restored §34): whether the book
+    // is open as the Send flow's recipient picker (its Back
+    // routing and tap behaviour follow it), and which entry the
+    // edit screen is editing (-1 = adding a new one).
+    private var bookPicker = false
+    private var bookEditIndex = -1
+    /** The book's search text, shared by the book and the
+     * picker (one screen, two lives). Kept across the edit
+     * round trip so a filtered list survives an edit. */
+    private var bookQuery = ""
+
+    // Price chart state (§34): the Market screen's chart views
+    // and the completed-swap points the price poll's history
+    // parses into (ChartMath's form), repainted in place like
+    // the price lines above.
+    private var marketChart: ImageView? = null
+    private var marketChartLatest: TextView? = null
+    private var marketChartChange: TextView? = null
+    private var chartPoints: List<ChartMath.Point> = emptyList()
+
+    // Explorer state (§34): the detail screen's target — the
+    // explorer path being shown ("address/<…>" or
+    // "checkpoints/<n>"), rebuilt by goToScreen on Back.
+    private var explorerTarget: String? = null
 
     // QR screen state (§23): which mode the screen shows, and
     // the address its scan mode last validated.
@@ -1034,10 +1086,11 @@ class MainActivity : Activity() {
         // (see ensureRegistry); the sealed check below then runs
         // on wallet #1 in its new home, as before.
         ensureRegistry()
-        // §32 (v0.6.2): wipe the removed address book's stored
-        // entries (its file) with the feature — the delete is
-        // idempotent, and the book does not come back (§33).
-        try { File(filesDir, "address-book.json").delete() } catch (_: Exception) {}
+        // §32 (v0.6.2) wiped the removed address book's file at
+        // every start; §34 (v0.7.0) restores the book, so the
+        // wipe is GONE — address-book.json is the live book's
+        // store again. (What §32 deleted stays deleted: an
+        // upgrading phone starts the restored book empty.)
         // §33 (v0.6.3): the PIN gate RETURNS (the owner reversed
         // the §32 removal) and comes before ANY wallet content.
         // With a PIN set and at least one wallet on the phone,
@@ -1159,7 +1212,8 @@ class MainActivity : Activity() {
             browserView?.goBack()
             return
         }
-        val parent = NavGraph.parent(screen, deleteFromMigration, addingWallet)
+        val parent = NavGraph.parent(screen, deleteFromMigration, addingWallet, bookPicker)
+        if (screen == Screen.ADDRESS_BOOK) bookPicker = false
         if (parent == null) {
             @Suppress("DEPRECATION") super.onBackPressed()
         } else {
@@ -1211,6 +1265,10 @@ class MainActivity : Activity() {
             Screen.SOLANA_VIEW_PHRASE -> showSolanaViewPhrase()
             Screen.PIN -> showPin()
             Screen.LOCK -> showLock()
+            Screen.ADDRESS_BOOK -> showAddressBook()
+            Screen.ADDRESS_EDIT -> showAddressEdit()
+            Screen.EXPLORER -> showExplorer()
+            Screen.EXPLORER_DETAIL -> explorerTarget?.let { showExplorerDetail(it) } ?: showExplorer()
             else -> showHome()
         }
     }
@@ -1768,10 +1826,372 @@ class MainActivity : Activity() {
             }
             priceCard.addView(marketOffers)
             paintMarketTexts()
+            // The ORN/SOL price chart (§34): completed-swap
+            // prices over time — the desktop wallet's chart —
+            // drawn from the same board history the price poll
+            // fetches for the last-trade line. The bitmap is
+            // rendered off the UI thread (the QrPixels pattern)
+            // and repainted in place by paintMarketTexts.
+            val chartCard = card(col)
+            body(chartCard, tr("chart_title"), PRIMARY, 18f)
+            body(chartCard, tr("chart_body"), MUTED, 14.5f)
+            marketChart = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(170)
+                ).apply { topMargin = dp(8); bottomMargin = dp(4) }
+                scaleType = ImageView.ScaleType.FIT_XY
+            }
+            chartCard.addView(marketChart)
+            marketChartLatest = TextView(this).apply {
+                textSize = 15f
+                setTextColor(PRIMARY)
+            }
+            chartCard.addView(marketChartLatest)
+            marketChartChange = TextView(this).apply {
+                textSize = 15f
+                setPadding(0, dp(2), 0, 0)
+            }
+            chartCard.addView(marketChartChange)
+            paintChart()
             val c = card(col)
             body(c, tr("market"), PRIMARY, 18f)
             body(c, tr("market_later"), SECONDARY, 15.5f)
             startPricePoll()
+        }
+    }
+
+    // ------------------------------------------------------------ explorer (§34)
+
+    /** One public explorer read: the HTTP status and the parsed
+     * body (null when the body is not JSON). 0 means the fetch
+     * itself failed — the screen shows the unreachable line,
+     * never a blank. Same connection shape as the CoinGecko
+     * rates fetch; the explorer is public, read-only data. */
+    private fun fetchExplorer(path: String): Pair<Int, JSONObject?> {
+        return try {
+            val conn = URL("https://orien.network/api/explorer/$path")
+                .openConnection() as HttpURLConnection
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 12_000
+            conn.setRequestProperty("Accept", "application/json")
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }
+            conn.disconnect()
+            code to text?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+        } catch (_: Exception) {
+            0 to null
+        }
+    }
+
+    /** A labelled figure row inside an explorer card. */
+    private fun explorerRow(parent: LinearLayout, label: String, value: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        row.addView(TextView(this).apply {
+            text = label
+            textSize = 15f
+            setTextColor(MUTED)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply {
+            text = value
+            textSize = 15.5f
+            setTextColor(PRIMARY)
+            gravity = Gravity.END
+        })
+        parent.addView(row)
+    }
+
+    private fun explorerSection(parent: LinearLayout, titleText: String): LinearLayout {
+        val c = card(parent)
+        body(c, titleText, PRIMARY, 18f)
+        return c
+    }
+
+    /** The Explorer / Network screen (§34): the public
+     * explorer's overview — the network's figures, its
+     * validators, the latest checkpoints and the top wallets —
+     * with a search that opens an address or checkpoint page.
+     * Read-only: nothing here starts, signs or submits
+     * anything. Painted section by section as the three public
+     * reads land (overview, top, checkpoints), each with its
+     * own honest failure line. */
+    private fun showExplorer() {
+        show(Screen.EXPLORER, secure = false) { col ->
+            title(col, tr("explorer"))
+            val searchField = textField(col, tr("explorer_search_hint"),
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            val searchError = errorLabel(col)
+            button(col, tr("explorer_search"), filled = true) {
+                val target = Explorer.searchTarget(searchField.text.toString())
+                if (target == null) {
+                    searchError.text = tr("exp_not_found")
+                } else {
+                    explorerTarget = target
+                    showExplorerDetail(target)
+                }
+            }
+            val overviewSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(overviewSlot)
+            val validatorsSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(validatorsSlot)
+            val checkpointsSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(checkpointsSlot)
+            val topSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(topSlot)
+            body(overviewSlot, tr("working"), MUTED, 15f)
+
+            background({ fetchExplorer("overview") }) { (code, json) ->
+                if (screen != Screen.EXPLORER) return@background
+                overviewSlot.removeAllViews()
+                validatorsSlot.removeAllViews()
+                if (code != 200 || json == null) {
+                    body(overviewSlot, tr("exp_unreachable"), SECONDARY, 15.5f)
+                    return@background
+                }
+                val figures = explorerSection(overviewSlot, trf("exp_epoch", json.optLong("epoch")))
+                json.optJSONObject("supply")?.let { supply ->
+                    explorerRow(figures, tr("exp_released"),
+                        trf("orn_fmt", formatOrn(supply.optString("released", "0"))))
+                    explorerRow(figures, tr("exp_holding"),
+                        Explorer.formatCount(supply.optLong("holding")))
+                }
+                json.optJSONObject("hashrate")?.let { hashrate ->
+                    explorerRow(figures, tr("exp_hashrate"),
+                        Explorer.formatHashrate(hashrate.optDouble("per_second")))
+                }
+                json.optJSONObject("miners")?.let { miners ->
+                    explorerRow(figures, tr("exp_miners"),
+                        Explorer.formatCount(miners.optLong("last_hour")))
+                }
+                val validators = json.optJSONArray("validators")
+                if (validators != null && validators.length() > 0) {
+                    val cardV = explorerSection(validatorsSlot, tr("exp_validators"))
+                    for (i in 0 until validators.length()) {
+                        val v = validators.optJSONObject(i) ?: continue
+                        val head = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, dp(5), 0, 0)
+                        }
+                        head.addView(TextView(this).apply {
+                            text = v.optString("name").ifEmpty { "#${v.optInt("seat")}" }
+                            textSize = 16f
+                            setTextColor(PRIMARY)
+                            setTypeface(typeface, Typeface.BOLD)
+                        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                        head.addView(TextView(this).apply {
+                            text = if (v.optBoolean("up")) tr("exp_up") else tr("exp_down")
+                            textSize = 14.5f
+                            setTextColor(
+                                android.graphics.Color.parseColor(
+                                    if (v.optBoolean("up")) "#0e7a3d" else "#c4000f"
+                                )
+                            )
+                        })
+                        cardV.addView(head)
+                        body(cardV, v.optString("address"), MUTED, 13.5f)
+                        explorerRow(cardV, tr("exp_stake"),
+                            trf("orn_fmt", formatOrn(v.optString("stake", "0"))))
+                        explorerRow(cardV, tr("exp_agreed"),
+                            "${v.optInt("agreed")}/${v.optInt("of")}")
+                    }
+                }
+                // The overview carries the newest checkpoints
+                // too — the same rows the checkpoints page lists.
+                paintExplorerCheckpoints(checkpointsSlot, json.optJSONArray("checkpoints"))
+            }
+
+            background({ fetchExplorer("top") }) { (code, json) ->
+                if (screen != Screen.EXPLORER) return@background
+                topSlot.removeAllViews()
+                if (code != 200 || json == null) return@background
+                val holders = json.optJSONArray("holders") ?: return@background
+                if (holders.length() == 0) return@background
+                val cardT = explorerSection(topSlot, tr("exp_top"))
+                for (i in 0 until minOf(holders.length(), 10)) {
+                    val h = holders.optJSONObject(i) ?: continue
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(4), 0, dp(4))
+                    }
+                    row.addView(TextView(this).apply {
+                        text = shortAddress(h.optString("address"))
+                        textSize = 14.5f
+                        typeface = Typeface.MONOSPACE
+                        setTextColor(PRIMARY)
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    row.addView(TextView(this).apply {
+                        text = trf("orn_fmt", formatOrn(h.optString("holds", "0"))) +
+                            " · " + Explorer.formatShare(h.optDouble("share"))
+                        textSize = 14.5f
+                        setTextColor(SECONDARY)
+                        gravity = Gravity.END
+                    })
+                    cardT.addView(row)
+                }
+            }
+        }
+    }
+
+    /** The latest-checkpoints list, shared by the overview
+     * paint (the overview embeds the newest page). A row tap
+     * opens that checkpoint's page. */
+    private fun paintExplorerCheckpoints(slot: LinearLayout, checkpoints: JSONArray?) {
+        slot.removeAllViews()
+        if (checkpoints == null || checkpoints.length() == 0) return
+        val cardC = explorerSection(slot, tr("exp_checkpoints"))
+        for (i in 0 until minOf(checkpoints.length(), 8)) {
+            val cp = checkpoints.optJSONObject(i) ?: continue
+            val epoch = cp.optLong("epoch")
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(5), 0, dp(5))
+                setOnClickListener {
+                    explorerTarget = "checkpoints/$epoch"
+                    showExplorerDetail(explorerTarget!!)
+                }
+            }
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(TextView(this).apply {
+                text = trf("exp_checkpoint", epoch)
+                textSize = 16f
+                setTextColor(PRIMARY)
+                setTypeface(typeface, Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(TextView(this).apply {
+                text = SimpleDateFormat("d MMM, HH:mm", uiLocale())
+                    .format(Date(cp.optLong("time") * 1000))
+                textSize = 14f
+                setTextColor(MUTED)
+                gravity = Gravity.END
+            })
+            row.addView(head)
+            body(row,
+                trf("orn_fmt", formatOrn(cp.optString("released", "0"))) + " · " +
+                    "${cp.optInt("payments")} · " +
+                    tr("exp_digest") + " " + shortAddress(cp.optString("digest")),
+                MUTED, 13.5f)
+            cardC.addView(row)
+        }
+    }
+
+    /** An explorer detail page (§34): one address (balance,
+     * stake, payments made, its recent activity) or one
+     * checkpoint (its hour's figures, its state and digest
+     * fingerprints, the validators that agreed). Reached from
+     * the search and from the checkpoint rows; Back returns to
+     * the Explorer via NavGraph. */
+    private fun showExplorerDetail(target: String) {
+        explorerTarget = target
+        show(Screen.EXPLORER_DETAIL, secure = false) { col ->
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            body(slot, tr("working"), MUTED, 15f)
+            background({ fetchExplorer(target) }) { (code, json) ->
+                if (screen != Screen.EXPLORER_DETAIL) return@background
+                slot.removeAllViews()
+                if (code == 404) {
+                    title(slot, tr("exp_not_found"))
+                    return@background
+                }
+                if (code != 200 || json == null) {
+                    body(slot, tr("exp_unreachable"), SECONDARY, 15.5f)
+                    return@background
+                }
+                if (target.startsWith("checkpoints/")) {
+                    paintCheckpointDetail(slot, json)
+                } else {
+                    paintAddressDetail(slot, json)
+                }
+            }
+        }
+    }
+
+    private fun paintAddressDetail(slot: LinearLayout, json: JSONObject) {
+        val address = json.optString("address")
+        title(slot, shortAddress(address))
+        val book = loadBook()
+        Contacts.nameFor(book, address)?.let { body(slot, it, PRIMARY, 17f) }
+        body(slot, address, MUTED, 13f)
+        val figures = explorerSection(slot, tr("exp_balance"))
+        explorerRow(figures, tr("exp_balance"),
+            trf("orn_fmt", formatOrn(json.optString("balance", "0"))))
+        explorerRow(figures, tr("exp_staked"),
+            trf("orn_fmt", formatOrn(json.optString("staked", "0"))))
+        explorerRow(figures, tr("exp_payments_made"),
+            Explorer.formatCount(json.optLong("payments_made")))
+        val activity = json.optJSONArray("activity") ?: return
+        if (activity.length() == 0) return
+        val cardA = explorerSection(slot, tr("activity"))
+        for (i in 0 until minOf(activity.length(), 12)) {
+            val a = activity.optJSONObject(i) ?: continue
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            row.addView(TextView(this).apply {
+                text = kindLabel(a.optString("kind"))
+                textSize = 15f
+                setTextColor(PRIMARY)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(this).apply {
+                text = formatOrn(a.optString("amount", "0"))
+                textSize = 15f
+                setTextColor(SECONDARY)
+                gravity = Gravity.END
+            })
+            cardA.addView(row)
+            body(cardA,
+                SimpleDateFormat("d MMM yyyy, HH:mm", uiLocale())
+                    .format(Date(a.optLong("time") * 1000)),
+                MUTED, 13f)
+        }
+    }
+
+    private fun paintCheckpointDetail(slot: LinearLayout, json: JSONObject) {
+        val cp = json.optJSONObject("checkpoint") ?: run {
+            body(slot, tr("exp_not_found"), SECONDARY, 15.5f)
+            return
+        }
+        title(slot, trf("exp_checkpoint", cp.optLong("epoch")))
+        val figures = explorerSection(slot, trf("exp_checkpoint", cp.optLong("epoch")))
+        explorerRow(figures, tr("exp_time"),
+            SimpleDateFormat("d MMM yyyy, HH:mm", uiLocale())
+                .format(Date(cp.optLong("time") * 1000)))
+        explorerRow(figures, tr("exp_released"),
+            trf("orn_fmt", formatOrn(cp.optString("released", "0"))))
+        val agreed = cp.optJSONArray("agreed")
+        explorerRow(figures, tr("exp_agreed"),
+            "${agreed?.length() ?: 0}/${cp.optInt("of")}")
+        explorerRow(figures, tr("exp_payments_made"),
+            Explorer.formatCount(cp.optLong("payments")))
+        val prints = explorerSection(slot, tr("exp_digest"))
+        body(prints, tr("exp_state"), MUTED, 14f)
+        body(prints, cp.optString("state"), PRIMARY, 13f)
+        body(prints, tr("exp_digest"), MUTED, 14f)
+        body(prints, cp.optString("digest"), PRIMARY, 13f)
+        val validators = json.optJSONArray("validators") ?: return
+        if (validators.length() == 0) return
+        val agreedSeats = mutableSetOf<Int>()
+        if (agreed != null) {
+            for (i in 0 until agreed.length()) agreedSeats.add(agreed.optInt(i))
+        }
+        val cardV = explorerSection(slot, tr("exp_validators"))
+        for (i in 0 until validators.length()) {
+            val v = validators.optJSONObject(i) ?: continue
+            val seat = v.optInt("seat")
+            explorerRow(cardV, "#$seat",
+                (if (seat in agreedSeats) "✓ " else "— ") +
+                    trf("orn_fmt", formatOrn(v.optString("stake", "0"))))
         }
     }
 
@@ -3184,6 +3604,48 @@ class MainActivity : Activity() {
             browserCard.addView(browserRow)
             flexSpacer(col)
 
+            // Explorer entry (§34): the public network explorer
+            // — validators, checkpoints, top wallets — in the
+            // Browser card's exact shape, under it. Read-only
+            // network data; the screen it opens starts nothing.
+            val explorerCard = card(col)
+            explorerCard.setOnClickListener { showExplorer() }
+            val explorerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            explorerRow.addView(TextView(this).apply {
+                text = "◉"
+                textSize = 22f
+                setTextColor(ACCENT)
+            })
+            val explorerNames = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            explorerNames.addView(TextView(this).apply {
+                text = tr("explorer")
+                textSize = 17f
+                setTextColor(PRIMARY)
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            explorerNames.addView(TextView(this).apply {
+                text = tr("explorer_sub")
+                textSize = 14f
+                setTextColor(MUTED)
+            })
+            explorerRow.addView(explorerNames, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            ))
+            explorerRow.addView(TextView(this).apply {
+                text = "›"
+                textSize = 20f
+                setTextColor(MUTED)
+            })
+            explorerCard.addView(explorerRow)
+            flexSpacer(col)
+
             // §27 (owner orders, 30 Nov 03:05–03:07 WIB): the
             // footer that sat here is GONE in both its parts —
             // the "Epoch N · X of 5 validators answered" line
@@ -3592,6 +4054,117 @@ class MainActivity : Activity() {
             n > 1 -> trf("offers_n", n)
             else -> tr("offers_0")
         })
+        paintChart()
+    }
+
+    /** The price chart's paint (§34): the latest line, the
+     * change line in the owner's delta colours (plus #0e7a3d,
+     * minus #c4000f — his standing convention), and the line
+     * itself as a bitmap rendered off the UI thread at the
+     * view's own size. An empty history says so in words; the
+     * bitmap is only rebuilt when the points actually change,
+     * so the 30 s poll never flickers an unchanged chart. */
+    private var chartPaintedSig: String? = null
+
+    private fun paintChart() {
+        if (screen != Screen.MARKET) return
+        val points = chartPoints
+        if (points.isEmpty()) {
+            setTextIfChanged(marketChartLatest, tr("chart_empty"))
+            setTextIfChanged(marketChartChange, "")
+            return
+        }
+        setTextIfChanged(
+            marketChartLatest,
+            trf("chart_latest", ChartMath.formatSolPerOrn(points.last().solPerOrn))
+        )
+        val change = ChartMath.changePercent(points)
+        if (change == null) {
+            setTextIfChanged(marketChartChange, "")
+        } else {
+            marketChartChange?.let { view ->
+                setTextIfChanged(view, trf("chart_change", ChartMath.formatChange(change)))
+                view.setTextColor(
+                    android.graphics.Color.parseColor(if (change >= 0) "#0e7a3d" else "#c4000f")
+                )
+            }
+        }
+        val view = marketChart ?: return
+        val sig = points.size.toString() + ":" + points.last().timeSeconds +
+            ":" + points.last().solPerOrn
+        if (sig == chartPaintedSig) return
+        val width = if (view.width > 0) view.width else dp(320)
+        val height = if (view.height > 0) view.height else dp(170)
+        val lineColor = ACCENT
+        val gridColor = CARD_STROKE
+        background({
+            renderChartBitmap(points, width, height, lineColor, gridColor)
+        }) { bitmap ->
+            if (screen != Screen.MARKET) return@background
+            if (bitmap != null) {
+                marketChart?.setImageBitmap(bitmap)
+                chartPaintedSig = sig
+            }
+        }
+    }
+
+    /** Draw the chart: a faint min/max grid, the price line,
+     * and the area under it at low alpha. All scaling is
+     * ChartMath's (pinned by the JVM check); this is only ink. */
+    private fun renderChartBitmap(
+        points: List<ChartMath.Point>,
+        width: Int,
+        height: Int,
+        lineColor: Int,
+        gridColor: Int
+    ): android.graphics.Bitmap? {
+        if (width <= 0 || height <= 0) return null
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            width, height, android.graphics.Bitmap.Config.ARGB_8888
+        )
+        val canvas = android.graphics.Canvas(bitmap)
+        val scaled = ChartMath.scale(points, width.toFloat(), height.toFloat(), 10f)
+        if (scaled.isEmpty()) return bitmap
+        val grid = android.graphics.Paint().apply {
+            color = gridColor
+            strokeWidth = 1f
+        }
+        canvas.drawLine(10f, 10f, width - 10f, 10f, grid)
+        canvas.drawLine(10f, height - 10f, width - 10f, height - 10f, grid)
+        val path = android.graphics.Path()
+        scaled.forEachIndexed { i, (x, y) ->
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        if (scaled.size > 1) {
+            val fill = android.graphics.Path(path).apply {
+                lineTo(scaled.last().first, height - 10f)
+                lineTo(scaled.first().first, height - 10f)
+                close()
+            }
+            canvas.drawPath(fill, android.graphics.Paint().apply {
+                color = lineColor
+                alpha = 36
+                style = android.graphics.Paint.Style.FILL
+            })
+        }
+        canvas.drawPath(path, android.graphics.Paint().apply {
+            color = lineColor
+            strokeWidth = 3f
+            style = android.graphics.Paint.Style.STROKE
+            strokeJoin = android.graphics.Paint.Join.ROUND
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            isAntiAlias = true
+        })
+        val last = scaled.last()
+        canvas.drawCircle(
+            last.first, last.second, 5f,
+            android.graphics.Paint().apply {
+                color = lineColor
+                style = android.graphics.Paint.Style.FILL
+                isAntiAlias = true
+            }
+        )
+        return bitmap
     }
 
     /** Arm the ~30 s price poll (§23) — idempotent; the
@@ -3716,6 +4289,22 @@ class MainActivity : Activity() {
             else -> null
         } ?: return
         if (swaps.length() == 0) return
+        // §34: the same history feeds the Market chart — every
+        // row into ChartMath's raw form; it keeps the sol rows
+        // with two positive legs and orders them oldest first.
+        val rawSwaps = ArrayList<ChartMath.Swap>(swaps.length())
+        for (i in 0 until swaps.length()) {
+            val row = swaps.optJSONObject(i) ?: continue
+            rawSwaps.add(
+                ChartMath.Swap(
+                    at = row.optLong("at", 0),
+                    coin = row.optString("coin", ""),
+                    lamports = row.optString("lamports", "0"),
+                    ornUnits = row.optString("orn", "0")
+                )
+            )
+        }
+        chartPoints = ChartMath.points(rawSwaps)
         val latest = swaps.optJSONObject(0) ?: return
         val price = FeeMath.usdPerOrn(
             latest.optString("lamports", "0"), latest.optString("orn", "0"), solUsd
@@ -4283,6 +4872,7 @@ class MainActivity : Activity() {
                 return b
             }
             val lp1 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(4) }
+            val lp2 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) }
             val lp3 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) }
             pickRow.addView(pickBtn(tr("paste")) {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -4294,15 +4884,19 @@ class MainActivity : Activity() {
                     toast(tr("clipboard_empty"))
                 }
             }, lp1)
+            pickRow.addView(pickBtn(tr("address_book")) { bookPicker = true; showAddressBook() }, lp2)
             pickRow.addView(pickBtn(tr("scan_qr")) { scanQr() }, lp3)
             col.addView(pickRow)
 
             // Recently used (§20): the recipients of submitted
             // sends, newest first — one tap fills the To field so
-            // the amount is all that's left to type. An empty list
+            // the amount is all that's left to type. An address
+            // saved in the book shows its name (§34, the §20
+            // labelling restored with the book). An empty list
             // renders nothing at all.
             val recents = loadRecents()
             if (recents.isNotEmpty()) {
+                val book = loadBook()
                 body(col, tr("recently_used"), PRIMARY, 16f)
                 for (address in recents) {
                     val c = card(col)
@@ -4310,7 +4904,13 @@ class MainActivity : Activity() {
                         sendToField?.setText(address)
                         updateQuote()
                     }
-                    body(c, shortAddress(address), PRIMARY, 17f)
+                    val name = Contacts.nameFor(book, address)?.takeIf { it.isNotEmpty() }
+                    if (name != null) {
+                        body(c, name, PRIMARY, 17f)
+                        body(c, shortAddress(address), MUTED, 14.5f)
+                    } else {
+                        body(c, shortAddress(address), PRIMARY, 17f)
+                    }
                 }
             }
 
@@ -4808,6 +5408,33 @@ class MainActivity : Activity() {
                         else -> tr("final_plain")
                     }
                     body(c, detail, SECONDARY, 15.5f)
+                    // Offer to save a new recipient, one tap
+                    // (§20, restored §34 with the book — now on
+                    // Contacts' desktop rules: a name that
+                    // breaks them is refused with its reason,
+                    // never saved silently wrong).
+                    val to = result.optString("to")
+                    if (to.isNotEmpty() && to != walletAddress && !bookContains(to)) {
+                        body(col, tr("save_address_q"), SECONDARY, 15.5f)
+                        val nameField = textField(col, tr("name_for_address"),
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+                        val saveError = errorLabel(col)
+                        button(col, tr("save_address"), filled = false) {
+                            val name = nameField.text.toString().trim()
+                            val book = loadBook()
+                            val refusal = Contacts.validate(book, name, to)
+                            if (refusal != null) {
+                                saveError.text = bookRefusalText(refusal)
+                            } else {
+                                saveBook(Contacts.upsert(
+                                    book, name, to,
+                                    nowSeconds = System.currentTimeMillis() / 1000
+                                ))
+                                toast(tr("saved_book"))
+                                showHome()
+                            }
+                        }
+                    }
                 }
                 "pending" -> {
                     title(col, tr("not_final_yet"))
@@ -5214,6 +5841,11 @@ class MainActivity : Activity() {
 
     private fun renderHistory() {
         val slot = historySlot ?: return
+        // §34: the book's names label counterparties again (the
+        // §20 labelling, restored with the book) — and a name is
+        // a search haystack too, so a person can be found by the
+        // name the owner gave them.
+        val book = loadBook()
         val filtered = historyAll.filter { entry ->
             val directionOk = when (historyFilter) {
                 "sent" -> !entry.incoming
@@ -5223,7 +5855,8 @@ class MainActivity : Activity() {
             if (!directionOk) return@filter false
             if (historyQuery.isEmpty()) return@filter true
             val haystacks = listOfNotNull(
-                entry.counterparty, entry.payment, kindLabel(entry.kind)
+                entry.counterparty, entry.payment, kindLabel(entry.kind),
+                entry.counterparty?.let { Contacts.nameFor(book, it) }
             )
             haystacks.any { it.lowercase().contains(historyQuery) }
         }
@@ -5237,7 +5870,8 @@ class MainActivity : Activity() {
                 append('|').append(e.kind).append(',').append(e.incoming).append(',')
                     .append(e.amountUnits).append(',').append(e.epoch).append(',')
                     .append(e.time).append(',').append(e.counterparty).append(',')
-                    .append(e.payment)
+                    .append(e.payment).append(',')
+                    .append(e.counterparty?.let { Contacts.nameFor(book, it) })
             }
         }
         if (sig == historyRenderedSig) return
@@ -5282,7 +5916,9 @@ class MainActivity : Activity() {
             }
             val other = entry.counterparty
             if (other != null) {
-                body(c, if (entry.incoming) trf("from_who", shortAddress(other)) else trf("to_who", shortAddress(other)), SECONDARY, 15f)
+                val name = Contacts.nameFor(book, other)
+                val who = if (name != null) trf("name_addr", name, shortAddress(other)) else shortAddress(other)
+                body(c, if (entry.incoming) trf("from_who", who) else trf("to_who", who), SECONDARY, 15f)
             } else if (entry.kind == "mined" || entry.kind == "fees") {
                 body(c, tr("orien_network"), SECONDARY, 15f)
             }
@@ -5294,6 +5930,151 @@ class MainActivity : Activity() {
                     setTextColor(MUTED)
                 }
                 c.addView(idView)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ address book (§20, restored §34)
+
+    private fun bookFile(): File = File(filesDir, "address-book.json")
+
+    /** The book, in Contacts' list order. The file is read on
+     * demand (it is small and screens are rebuilt per show);
+     * a missing or unreadable file is an empty book. */
+    private fun loadBook(): List<Contacts.Contact> {
+        return try {
+            val file = bookFile()
+            if (file.isFile) Contacts.parse(file.readText()) else emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveBook(book: List<Contacts.Contact>) {
+        try { bookFile().writeText(Contacts.serialize(book)) } catch (_: Exception) {}
+    }
+
+    private fun bookContains(address: String): Boolean =
+        Contacts.contains(loadBook(), address)
+
+    /** A save refusal as the screen shows it: Contacts' problem
+     * in the tables' words, naming the other contact where the
+     * desktop's wording does. */
+    private fun bookRefusalText(refusal: Contacts.Refusal): String = when (refusal.problem) {
+        Contacts.Problem.NAME_EMPTY -> tr("book_name_empty")
+        Contacts.Problem.NAME_LONG -> tr("book_name_long")
+        Contacts.Problem.ADDRESS_INVALID -> tr("address_invalid")
+        Contacts.Problem.DUP_ADDRESS -> trf("book_dup_address", refusal.otherName ?: "")
+        Contacts.Problem.DUP_NAME -> trf("book_dup_name", refusal.otherName ?: "")
+    }
+
+    private fun showAddressBook() {
+        // One screen in both its lives (§20, restored §34): the
+        // Send flow's recipient picker, and the book itself,
+        // reached from Settings. System Back — via NavGraph —
+        // returns to Send for the picker and to Home otherwise
+        // (§32: there is no in-app Back button). A search field
+        // filters by name or address: in the picker that is how
+        // a recipient is found by name.
+        show(Screen.ADDRESS_BOOK, secure = false) { col ->
+            title(col, tr("address_book"))
+            body(col, tr("book_body"), MUTED, 15f)
+            val searchField = textField(col, tr("book_search_hint"),
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            if (bookQuery.isNotEmpty()) searchField.setText(bookQuery)
+            val listSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(listSlot)
+            fun paintList() {
+                listSlot.removeAllViews()
+                val book = Contacts.search(loadBook(), bookQuery)
+                if (book.isEmpty()) {
+                    body(listSlot, tr("book_empty"), SECONDARY, 16f)
+                }
+                for (entry in book) {
+                    val c = card(listSlot)
+                    c.setOnClickListener {
+                        if (bookPicker) {
+                            bookPicker = false
+                            showSend()
+                            sendToField?.setText(entry.address)
+                            updateQuote()
+                        } else {
+                            // The edit screen works on the FULL
+                            // book's indices, not the filter's.
+                            bookEditIndex = loadBook().indexOfFirst {
+                                it.address == entry.address
+                            }
+                            if (bookEditIndex >= 0) showAddressEdit()
+                        }
+                    }
+                    body(c, entry.name.ifEmpty { tr("no_name") }, PRIMARY, 17f)
+                    body(c, shortAddress(entry.address), MUTED, 14.5f)
+                }
+            }
+            paintList()
+            searchField.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    bookQuery = s?.toString().orEmpty()
+                    paintList()
+                }
+            })
+            button(col, tr("add_contact"), filled = true) {
+                bookEditIndex = -1
+                showAddressEdit()
+            }
+        }
+    }
+
+    private fun showAddressEdit() {
+        val book = loadBook()
+        val existing = if (bookEditIndex >= 0) book.getOrNull(bookEditIndex) else null
+        show(Screen.ADDRESS_EDIT, secure = false) { col ->
+            title(col, if (existing != null) tr("edit_contact") else tr("add_contact"))
+            val nameField = textField(col, tr("name_hint"),
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+            val addressField = textField(col, tr("book_address_hint"),
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 15f
+            }
+            if (existing != null) {
+                nameField.setText(existing.name)
+                addressField.setText(existing.address)
+            }
+            button(col, tr("paste_address")) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                if (!clip.isNullOrEmpty()) addressField.setText(clip) else toast(tr("clipboard_empty"))
+            }
+            val error = errorLabel(col)
+            button(col, tr("save"), filled = true) { btn ->
+                val typed = addressField.text.toString()
+                busyButton(btn, { parse(OrienBridge.nativeValidateAddress(typed)) }) { result ->
+                    if (!result.optBoolean("ok")) {
+                        error.text = result.optString("error", tr("address_invalid"))
+                    } else {
+                        val name = nameField.text.toString().trim()
+                        val address = result.optString("address")
+                        val refusal = Contacts.validate(book, name, address, existing?.address)
+                        if (refusal != null) {
+                            error.text = bookRefusalText(refusal)
+                        } else {
+                            saveBook(Contacts.upsert(
+                                book, name, address, existing?.address,
+                                nowSeconds = System.currentTimeMillis() / 1000
+                            ))
+                            showAddressBook()
+                        }
+                    }
+                }
+            }
+            if (existing != null) {
+                button(col, tr("delete_contact")) {
+                    saveBook(Contacts.delete(book, existing.address))
+                    showAddressBook()
+                }
             }
         }
     }
@@ -6491,6 +7272,9 @@ class MainActivity : Activity() {
                 pinCandidate = null
                 showPin()
             }
+            // §34: the address book's row returns under the PIN
+            // row — its §20 place in this list — with the book.
+            button(col, tr("address_book")) { bookPicker = false; showAddressBook() }
             val about = card(col)
             body(about, trf("wallet_version", versionText()), PRIMARY, 16f)
             val activeEntry = walletEntries.firstOrNull { it.id == activeWalletId }

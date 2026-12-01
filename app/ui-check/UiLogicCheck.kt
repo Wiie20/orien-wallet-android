@@ -3,7 +3,10 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import id.wiie.orienwallet.AppTheme
+import id.wiie.orienwallet.ChartMath
 import id.wiie.orienwallet.ChooserFiles
+import id.wiie.orienwallet.Contacts
+import id.wiie.orienwallet.Explorer
 import id.wiie.orienwallet.RefreshGate
 import id.wiie.orienwallet.Currencies
 import id.wiie.orienwallet.Currency
@@ -56,6 +59,12 @@ import java.math.BigInteger
  * §27 (v0.5.6) adds Strings (the sixteen language tables'
  * completeness, the fallback chain and template substitution)
  * and the LANGUAGE screen's Back routing.
+ * §34 (v0.7.0) adds Contacts (the restored address book's
+ * desktop save rules, refusals, search and store round trip,
+ * plus the 49 restored/new keys in all sixteen tables),
+ * ChartMath (the ORN/SOL chart's point extraction, change and
+ * scaling) and Explorer (the network screen's figure formats
+ * and search routing), and the four new screens' Back routing.
  */
 fun main() {
     feeChecks()
@@ -74,6 +83,9 @@ fun main() {
     refreshChecks()
     solanaChecks()
     pinChecks()
+    contactsChecks()
+    chartChecks()
+    explorerChecks()
     println("ALL CHECKS PASSED")
 }
 
@@ -192,6 +204,19 @@ private fun navChecks() {
         "Restore (adding) -> Wallets")
     check(parent(Screen.CONFIRM_PHRASE, adding = true) == Screen.SHOW_PHRASE,
         "Confirm phrase (adding) -> Show phrase")
+
+    // Address book + Explorer (§34, v0.7.0): the book returns
+    // with its §20 routing — the picker (bookPicker) returns to
+    // Send, the book itself to Home — and the Explorer is a
+    // Home child with its detail pages beneath it.
+    check(parent(Screen.ADDRESS_BOOK) == Screen.HOME, "Address book (§34) -> Home")
+    check(
+        NavGraph.parent(Screen.ADDRESS_BOOK, false, false, bookPicker = true) == Screen.SEND,
+        "Address book as Send picker (§34) -> Send"
+    )
+    check(parent(Screen.ADDRESS_EDIT) == Screen.ADDRESS_BOOK, "Address edit (§34) -> Address book")
+    check(parent(Screen.EXPLORER) == Screen.HOME, "Explorer (§34) -> Home")
+    check(parent(Screen.EXPLORER_DETAIL) == Screen.EXPLORER, "Explorer detail (§34) -> Explorer")
 
     // Every chain terminates at a root within a few steps, in
     // both flag combinations — Back can never loop.
@@ -390,8 +415,8 @@ private fun walletsChecks() {
         "no active wallet stays no active wallet")
 
     // The row model (§26): truncation, active marking, totals.
-    check(Wallets.truncatedAddress("aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222") ==
-        "aaaa11…bb2222", "a 64-hex address truncates to first 6 … last 6")
+    check(Wallets.truncatedAddress("6fb0c1d4e5e3f2459dfb83c97446d5697c0d1b9f623b367174eb09730f77b42b") ==
+        "6fb0c1…77b42b", "a 64-hex address truncates to first 6 … last 6")
     check(Wallets.truncatedAddress("short") == "short", "a short address is shown whole")
     check(Wallets.truncatedAddress("1234567890123") == "1234567890123", "13 chars are shown whole")
     check(Wallets.truncatedAddress("12345678901234") == "123456…901234", "14 chars truncate")
@@ -1231,4 +1256,172 @@ private fun pinChecks() {
     }
 
     println("PIN checks PASSED (exactly-4 format + pinned hash vector + round trip + wrong-PIN rejection + delay ladder + lock decision + 22 keys x 16 tables)")
+}
+
+private fun contactsChecks() {
+    val bob = "01487c022b1d56bcff496df629ddca5c1488e6dcffec284311c228eecdea321b"
+    val carol = "25e6dcd54bf195cb5a9fa522ed03db563254fab0898e37d440498086e1995b91"
+
+    // The desktop's rules (contacts.rs), mirrored: save,
+    // canonicalise, sort by name.
+    var book = Contacts.upsert(emptyList(), "Bob", bob, nowSeconds = 100)
+    book = Contacts.upsert(book, "carol", carol.uppercase(), nowSeconds = 200)
+    check(book.size == 2, "two contacts saved")
+    check(book[0].name == "Bob" && book[1].name == "carol", "book is sorted by name, case-insensitively")
+    check(book[1].address == carol, "an uppercase Orien address is canonicalised to lowercase")
+    check(book[0].updated == 100L && book[1].updated == 200L, "updated stamps are kept")
+
+    // Rename by saving over the same address.
+    book = Contacts.upsert(book, "Bobby", bob, previous = bob, nowSeconds = 300)
+    check(book.size == 2 && Contacts.nameFor(book, bob) == "Bobby", "rename replaces in place")
+
+    // Validation: the desktop's refusals, in order.
+    check(Contacts.validate(book, "  ", carol) == Contacts.Refusal(Contacts.Problem.NAME_EMPTY),
+        "a blank name is refused")
+    check(Contacts.validate(book, "x".repeat(41), carol)?.problem == Contacts.Problem.NAME_LONG,
+        "a 41-char name is refused")
+    check(Contacts.validate(book, "x".repeat(40), "dddd".repeat(16)) == null,
+        "a 40-char name with a fresh address validates")
+    check(Contacts.validate(book, "New", "not-an-address")?.problem == Contacts.Problem.ADDRESS_INVALID,
+        "a malformed address is refused")
+    val dupAddr = Contacts.validate(book, "Someone", bob)
+    check(dupAddr?.problem == Contacts.Problem.DUP_ADDRESS && dupAddr.otherName == "Bobby",
+        "a duplicate address is refused, naming the other contact")
+    val dupName = Contacts.validate(book, "CAROL", "aaaa".repeat(16))
+    check(dupName?.problem == Contacts.Problem.DUP_NAME && dupName.otherName == "carol",
+        "a duplicate name (any case) is refused, naming the other contact")
+    check(Contacts.validate(book, "Bobby", bob, previous = bob) == null,
+        "keeping your own name and address while editing is not a duplicate")
+    check(Contacts.validate(book, "Dave", "aaaa".repeat(16)) == null,
+        "a fresh name and address validate")
+
+    // Delete + search + lookup.
+    book = Contacts.delete(book, bob)
+    check(book.size == 1 && !Contacts.contains(book, bob), "delete removes by address")
+    check(Contacts.contains(book, carol), "contains finds the survivor")
+    check(Contacts.search(book, "CAR").size == 1, "search matches name, case-insensitively")
+    check(Contacts.search(book, carol.take(8)).size == 1, "search matches an address prefix")
+    check(Contacts.search(book, "").size == 1, "an empty search returns the whole book")
+    check(Contacts.search(book, "nobody").isEmpty(), "a miss returns nothing")
+
+    // The store round trip, including a name that needs JSON
+    // escaping, and the tolerant parse of a torn file.
+    val tricky = Contacts.upsert(book, "A \"quoted\" \\ name", "bbbb".repeat(16), nowSeconds = 42)
+    val roundTripped = Contacts.parse(Contacts.serialize(tricky))
+    check(roundTripped == Contacts.parse(Contacts.serialize(roundTripped)), "serialize/parse is a stable round trip")
+    check(Contacts.nameFor(roundTripped, "bbbb".repeat(16)) == "A \"quoted\" \\ name",
+        "an escaped name survives the round trip")
+    check(Contacts.parse(null).isEmpty() && Contacts.parse("junk").isEmpty(),
+        "a missing or junk store parses as an empty book")
+    check(Contacts.parse("[{\"name\":\"Half\",\"address\":\"" + "cccc".repeat(16) + "\"}]").size == 1,
+        "a legacy entry without 'updated' still parses (stamp 0)")
+
+    // The restored + new string set (§34): the 14 book keys
+    // that §32 removed are back, with the 5 book additions, the
+    // 5 chart keys and the 25 explorer keys — 49 keys in the
+    // catalog and in every language's OWN table.
+    val keys34 = listOf(
+        "add_contact", "address_book", "book_address_hint", "book_body", "book_empty",
+        "delete_contact", "edit_contact", "name_addr", "name_for_address", "name_hint",
+        "no_name", "save_address", "save_address_q", "saved_book",
+        "book_search_hint", "book_name_empty", "book_name_long", "book_dup_address", "book_dup_name",
+        "chart_title", "chart_body", "chart_empty", "chart_latest", "chart_change",
+        "explorer", "explorer_sub", "explorer_search_hint", "explorer_search",
+        "exp_epoch", "exp_validators", "exp_hashrate", "exp_released", "exp_holding",
+        "exp_miners", "exp_up", "exp_down", "exp_stake", "exp_checkpoints", "exp_checkpoint",
+        "exp_top", "exp_balance", "exp_staked", "exp_payments_made", "exp_agreed",
+        "exp_state", "exp_digest", "exp_time", "exp_not_found", "exp_unreachable"
+    )
+    check(keys34.size == 49, "the §34 key set is 49 keys")
+    for (key in keys34) {
+        check(key in Strings.KEYS, "$key is in the catalog")
+        for (lang in Strings.ALL) {
+            check(Strings.tableOf(lang).containsKey(key), "${lang.id} carries $key in its own table")
+        }
+    }
+
+    println("Contacts checks PASSED (desktop save rules + refusals + search + store round trip + 49 keys x 16 tables)")
+}
+
+private fun chartChecks() {
+    fun swap(at: Long, lamports: String, orn: String, coin: String = "sol") =
+        ChartMath.Swap(at, coin, lamports, orn)
+
+    // Point extraction: SOL rows with two positive legs only,
+    // oldest first; price is lamports over ORN units.
+    val points = ChartMath.points(
+        listOf(
+            swap(300, "150000000", "300000000000"),
+            swap(100, "100000000", "200000000000"),
+            swap(200, "0", "200000000000"),
+            swap(400, "100000000", "200000000000", coin = "btc"),
+            swap(500, "junk", "200000000000")
+        )
+    )
+    check(points.size == 2, "only the two valid SOL swaps plot, was ${points.size}")
+    check(points[0].timeSeconds == 100L && points[1].timeSeconds == 300L, "points are oldest first")
+    check(kotlin.math.abs(points[0].solPerOrn - 0.0005) < 1e-12, "price is lamports per ORN unit")
+
+    // Change over the window.
+    val rising = listOf(
+        ChartMath.Point(1, 0.0004), ChartMath.Point(2, 0.0005), ChartMath.Point(3, 0.0006)
+    )
+    check(kotlin.math.abs((ChartMath.changePercent(rising) ?: 0.0) - 50.0) < 1e-9,
+        "first-to-last change is +50%")
+    check(ChartMath.changePercent(listOf(ChartMath.Point(1, 0.0005))) == null,
+        "a single point has no change")
+    check(ChartMath.changePercent(emptyList()) == null, "no points, no change")
+    check(ChartMath.formatChange(2.54) == "+2.5%", "formatChange signs and rounds")
+    check(ChartMath.formatChange(-0.44) == "-0.4%", "formatChange negative")
+    check(ChartMath.formatSolPerOrn(0.0005) == "0.0005", "formatSolPerOrn trims zeros")
+    check(ChartMath.formatSolPerOrn(0.0005678) == "0.000568", "formatSolPerOrn keeps 6 decimals")
+
+    // Scaling: endpoints land on the padded box, price up is
+    // screen up; a flat window centres; degenerate boxes and
+    // empty input give nothing.
+    val scaled = ChartMath.scale(rising, 300f, 200f, 10f)
+    check(scaled.size == 3, "every point scales")
+    check(scaled[0].first == 10f && scaled[2].first == 290f, "time spans the padded width")
+    check(scaled[0].second == 190f && scaled[2].second == 10f, "the highest price is at the top")
+    val flat = ChartMath.scale(
+        listOf(ChartMath.Point(1, 0.0005), ChartMath.Point(2, 0.0005)), 300f, 200f, 10f
+    )
+    check(flat.all { it.second == 100f }, "a flat window draws at mid-height")
+    check(ChartMath.scale(emptyList(), 300f, 200f, 10f).isEmpty(), "no points, no line")
+    check(ChartMath.scale(rising, 10f, 200f, 10f).isEmpty(), "a box narrower than its padding draws nothing")
+
+    // The cap: a long history keeps only the newest points.
+    val many = (1..200).map { swap(it.toLong(), "100000000", "200000000000") }
+    check(ChartMath.points(many).size == ChartMath.MAX_POINTS, "history is capped at MAX_POINTS")
+    check(ChartMath.points(many).first().timeSeconds == 81L, "the cap keeps the newest")
+
+    println("Chart checks PASSED (point extraction + change + scaling + formats + cap)")
+}
+
+private fun explorerChecks() {
+    // Hashrate scaling.
+    check(Explorer.formatHashrate(0.0) == "0 H/s", "zero hashrate")
+    check(Explorer.formatHashrate(950.0) == "950 H/s", "raw hashes stay H/s")
+    check(Explorer.formatHashrate(1_500.0) == "1.50 kH/s", "thousands scale to kH/s")
+    check(Explorer.formatHashrate(1_452_730.48) == "1.45 MH/s", "the live figure scales to MH/s")
+    check(Explorer.formatHashrate(2_500_000_000.0) == "2.50 GH/s", "billions scale to GH/s")
+
+    // Shares and counts.
+    check(Explorer.formatShare(0.095147) == "9.51%", "a holder share formats as a percent")
+    check(Explorer.formatShare(0.0) == "0%", "zero share")
+    check(Explorer.formatCount(220) == "220", "small counts are plain")
+    check(Explorer.formatCount(1_234_567) == "1,234,567", "counts group thousands")
+
+    // Search routing: address -> its page, digits -> the
+    // checkpoint, a name -> resolved as an address query,
+    // blank -> nothing.
+    val addr = "ab".repeat(32)
+    check(Explorer.searchTarget("  $addr ") == "address/$addr", "an address opens its page")
+    check(Explorer.searchTarget(addr.uppercase()) == "address/$addr", "an uppercase address canonicalises")
+    check(Explorer.searchTarget("386") == "checkpoints/386", "a number opens that checkpoint")
+    check(Explorer.searchTarget("") == null && Explorer.searchTarget("   ") == null,
+        "blank search goes nowhere")
+    check(Explorer.searchTarget("satoshi") == "address/satoshi", "a name is handed to the explorer to resolve")
+
+    println("Explorer checks PASSED (hashrate/share/count formats + search routing)")
 }
