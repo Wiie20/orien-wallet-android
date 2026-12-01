@@ -89,6 +89,21 @@ package id.wiie.orienwallet
  * account's children), MEMBER_DETAIL (a member's profile reached
  * from the address book — its child) and REFERRALS (a Settings
  * child, as on desktop). PIN and LOCK are untouched again.
+ *
+ * v0.9.6 (§41): REFERRALS' parent stops being a fixed screen.
+ * §40 (v0.9.5) moved its doors — the Settings row was removed
+ * and the Home menu pill became its main door, the account
+ * screen's button the other — but the parent stayed SETTINGS,
+ * a screen that no longer opens it, so Back from Referrals
+ * (opened from Home) landed on Settings. [parent] now takes a
+ * [referralsFromHome] flag, the bookPicker pattern: Referrals
+ * returns to the screen that opened it — HOME from the Home
+ * menu, NETWORK_ACCOUNT from the account screen's button.
+ * NETWORK_ACCOUNT keeps SETTINGS: its own Settings door is
+ * intact and its parent never moved. No other screen's entry
+ * point moved in §40 without its parent already matching
+ * (SWAP and BROWSER are Home's, parent HOME; SWAP_POST_BUY
+ * hangs off SWAP as before) — the audit is §41's.
  */
 enum class Screen {
     FIRST_RUN, SHOW_PHRASE, CONFIRM_PHRASE, RESTORE, MIGRATION, DELETE_CONFIRM,
@@ -112,7 +127,10 @@ object NavGraph {
      * leaves the app. [deleteFromMigration] is the delete
      * screen's origin; [addingWallet] is the create/restore
      * flow's life (adding to an existing list vs. first-run
-     * onboarding).
+     * onboarding); [bookPicker] is the address book's origin
+     * (the Send picker vs. the book itself); [referralsFromHome]
+     * is the Referrals screen's origin (§41: the Home menu pill
+     * vs. the Network account screen's button).
      * Every chain of parents ends at HOME (whose parent is null) in
      * at most a few steps — the JVM check proves termination.
      */
@@ -120,7 +138,8 @@ object NavGraph {
         screen: Screen,
         deleteFromMigration: Boolean,
         addingWallet: Boolean = false,
-        bookPicker: Boolean = false
+        bookPicker: Boolean = false,
+        referralsFromHome: Boolean = false
     ): Screen? =
         when (screen) {
             // Roots: Back leaves the app from here, and only here.
@@ -161,8 +180,14 @@ object NavGraph {
             Screen.PIN -> Screen.SETTINGS
             // Orien Network (§35): the account hangs off Settings;
             // its screens hang off the account; the member detail
-            // belongs to the address book; referrals to Settings.
-            Screen.NETWORK_ACCOUNT, Screen.REFERRALS -> Screen.SETTINGS
+            // belongs to the address book. Referrals (§41) returns
+            // to the screen that opened it — Home since §40
+            // promoted it there, the account screen from its
+            // button there; never Settings, which no longer
+            // opens it.
+            Screen.NETWORK_ACCOUNT -> Screen.SETTINGS
+            Screen.REFERRALS ->
+                if (referralsFromHome) Screen.HOME else Screen.NETWORK_ACCOUNT
             Screen.NETWORK_SIGNIN, Screen.NETWORK_EDIT,
             Screen.NETWORK_LINK_CONFIRM, Screen.NETWORK_PROFILE,
             Screen.NETWORK_BLOCKED, Screen.NETWORK_DELETE ->

@@ -257,11 +257,25 @@ private fun navChecks() {
     check(parent(Screen.EXPLORER) == Screen.HOME, "Explorer (§34) -> Home")
     check(parent(Screen.EXPLORER_DETAIL) == Screen.EXPLORER, "Explorer detail (§34) -> Explorer")
 
-    // Orien Network (§35, v0.8.0): the account and referrals
-    // hang off Settings, the account's screens off the account,
-    // and the member detail off the address book.
+    // Orien Network (§35, v0.8.0): the account hangs off
+    // Settings, the account's screens off the account, and
+    // the member detail off the address book.
     check(parent(Screen.NETWORK_ACCOUNT) == Screen.SETTINGS, "Network account (§35) -> Settings")
-    check(parent(Screen.REFERRALS) == Screen.SETTINGS, "Referrals (§35) -> Settings")
+    // Referrals (§41, v0.9.6): Back returns to the screen
+    // that opened it. §35 pinned it to Settings, its door
+    // then; §40 removed the Settings door and promoted it
+    // to the Home menu, leaving the parent stale — Back
+    // from a Home-opened Referrals landed on Settings
+    // (the owner's phone, 2 Dec 2026 05:12 WIB). The
+    // account-screen door is the default origin; the Home
+    // menu pill passes referralsFromHome.
+    check(parent(Screen.REFERRALS) == Screen.NETWORK_ACCOUNT,
+        "Referrals (§41, opened from the account screen) -> Account")
+    check(
+        NavGraph.parent(Screen.REFERRALS, false, false, false, referralsFromHome = true) ==
+            Screen.HOME,
+        "Referrals (§41, opened from Home) -> Home"
+    )
     check(parent(Screen.NETWORK_SIGNIN) == Screen.NETWORK_ACCOUNT, "Network sign-in (§35) -> Account")
     check(parent(Screen.NETWORK_EDIT) == Screen.NETWORK_ACCOUNT, "Profile edit (§35) -> Account")
     check(parent(Screen.NETWORK_LINK_CONFIRM) == Screen.NETWORK_ACCOUNT, "Link confirm (§35) -> Account")
@@ -271,17 +285,22 @@ private fun navChecks() {
     check(parent(Screen.MEMBER_DETAIL) == Screen.ADDRESS_BOOK, "Member detail (§35) -> Address book")
 
     // Every chain terminates at a root within a few steps, in
-    // both flag combinations — Back can never loop.
+    // every flag combination — Back can never loop. §41 adds
+    // the referralsFromHome axis: Referrals -> Home directly,
+    // or Referrals -> Account -> Settings -> Home.
     for (s in Screen.values()) {
         for (adding in listOf(false, true)) {
-            var cur: Screen? = s
-            var steps = 0
-            while (cur != null && steps <= 6) {
-                cur = NavGraph.parent(cur, false, adding)
-                steps++
+            for (refHome in listOf(false, true)) {
+                var cur: Screen? = s
+                var steps = 0
+                while (cur != null && steps <= 6) {
+                    cur = NavGraph.parent(cur, false, adding, false, refHome)
+                    steps++
+                }
+                check(cur == null,
+                    "parent chain from $s (adding=$adding, refHome=$refHome) must terminate, " +
+                        "took $steps steps")
             }
-            check(cur == null,
-                "parent chain from $s (adding=$adding) must terminate, took $steps steps")
         }
     }
 

@@ -469,6 +469,16 @@ class MainActivity : Activity() {
     private var referralCodeText = ""
     /** Where the Network sign-in returns to when it succeeds. */
     private var signInReturnScreen = Screen.NETWORK_ACCOUNT
+    /** The screen Referrals was opened from (§41): true when
+     * the Home menu pill (§40) opened it, false for the Orien
+     * Network account screen's button — Back on Referrals
+     * returns to the opener (NavGraph.parent's referralsFromHome).
+     * Set at those two doors only: the screen's own repaints
+     * (retry, tab switch, a code applied) and the sign-in
+     * return re-show it without touching this, so the origin
+     * survives the sign-in detour. Reset by Back itself, like
+     * bookPicker. */
+    private var referralsFromHome = false
     /** True while a picked banner (not picture) is in flight. */
     private var pendingProfileImageBanner = false
     /** Profile pictures already decoded this session, by name. */
@@ -1247,8 +1257,10 @@ class MainActivity : Activity() {
             browserView?.goBack()
             return
         }
-        val parent = NavGraph.parent(screen, deleteFromMigration, addingWallet, bookPicker)
+        val parent = NavGraph.parent(screen, deleteFromMigration, addingWallet,
+            bookPicker, referralsFromHome)
         if (screen == Screen.ADDRESS_BOOK) bookPicker = false
+        if (screen == Screen.REFERRALS) referralsFromHome = false
         if (parent == null) {
             @Suppress("DEPRECATION") super.onBackPressed()
         } else {
@@ -1418,6 +1430,19 @@ class MainActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(20))
+        }
+        // §41 (v0.9.6, owner's order 2 Dec 2026 05:21 WIB):
+        // Home's whole stack rides a little higher — its
+        // column's top padding is 12dp, not 20 — so the
+        // header → balance → menu → blocks → Explorer stack
+        // starts higher and fits better on the owner's
+        // phone (with §41's shorter Swap preview, the
+        // Explorer row reaches the screen without
+        // scrolling). Home only: every other screen keeps
+        // the 20dp top, and no block order or content
+        // changes anywhere.
+        if (screen == Screen.HOME) {
+            column.setPadding(dp(20), dp(12), dp(20), dp(20))
         }
         build(column)
         val scroll = PullScrollView(this).apply {
@@ -3276,7 +3301,9 @@ class MainActivity : Activity() {
             val statusRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(10), 0, dp(4))
+                // §41: top padding 10→6dp — part of Home's
+                // ride-higher pass (see show()).
+                setPadding(0, dp(6), 0, dp(4))
             }
             homeStatusDot = TextView(this).apply {
                 text = "●"
@@ -3532,7 +3559,13 @@ class MainActivity : Activity() {
                     // built-in sign-in gate (the same flow as
                     // entering via Settings → Orien Network)
                     // handles a signed-out user.
-                    HomeMenuItem.REFERRALS -> showReferrals()
+                    // §41 (v0.9.6): record Home as the opener,
+                    // so Back on Referrals returns here — not
+                    // to Settings, its stale §35 parent.
+                    HomeMenuItem.REFERRALS -> {
+                        referralsFromHome = true
+                        showReferrals()
+                    }
                     HomeMenuItem.APPS -> showBrowser()
                 }
             }
@@ -4597,7 +4630,13 @@ class MainActivity : Activity() {
                         formatOrn(orn), formatSol(lamports.toString()),
                         perOrnFiatText(lamports, orn)
                     ),
-                    SECONDARY, 14.5f
+                    // §41 (v0.9.6): 13f, down from 14.5 — the
+                    // offer lines shrink so the whole preview
+                    // card stands shorter (see the spacing
+                    // loop below); the five-offer cut itself
+                    // is §28's and stays, by the owner's
+                    // correction of 2 Dec 2026 05:21 WIB.
+                    SECONDARY, 13f
                 )
             }
             if (open.size > 5) {
@@ -4616,15 +4655,25 @@ class MainActivity : Activity() {
         // so the preview card stands in the reference's
         // tighter proportion. Home-only: this painter runs
         // nowhere else.
+        // §41 (v0.9.6, owner's order 2 Dec 2026 05:19 WIB,
+        // corrected 05:21): the card shrinks further — the
+        // offer lines' text drops to 13f (above) and this
+        // loop's spacing tightens again, title 8→6dp and
+        // the middle lines 7→4dp — so the whole card stands
+        // ~25dp shorter and Home's Explorer row fits on
+        // screen without scrolling. The title, the five
+        // offers, the "…and N more" line and "Tap to open
+        // Swap" all stay; the Swap and Market screens'
+        // full lists are untouched.
         for (i in 0 until c.childCount) {
             val tv = c.getChildAt(i) as? TextView ?: continue
             tv.typeface = Typeface.create(
                 Typeface.SERIF, if (i == 0) Typeface.BOLD else Typeface.ITALIC
             )
             tv.setPadding(0, 0, 0, dp(when {
-                i == 0 -> 8
+                i == 0 -> 6
                 i == c.childCount - 1 -> 0
-                else -> 7
+                else -> 4
             }))
         }
     }
@@ -7783,7 +7832,13 @@ class MainActivity : Activity() {
 
         button(slot, tr("net_edit_profile"), filled = true) { showNetworkEdit() }
         buttonRow(slot,
-            styledButton(tr("ref_title"), filled = false) { showReferrals() },
+            // §41: this button is Referrals' other door —
+            // record the account screen as the opener, so
+            // Back on Referrals returns here.
+            styledButton(tr("ref_title"), filled = false) {
+                referralsFromHome = false
+                showReferrals()
+            },
             styledButton(tr("net_blocked_title"), filled = false) { showNetworkBlocked() })
 
         // Wallets and their links.
@@ -8818,7 +8873,22 @@ class MainActivity : Activity() {
                     SECONDARY, 15f
                 )
             }
-            body(about, tr("settings_about"), MUTED, 15f)
+            // §41 (v0.9.6, owner's explicit decision, 2 Dec
+            // 2026 05:16 WIB): the settings_about paragraph
+            // (the test-wallet / no-lock warning that stood
+            // here) is GONE, by his word — in its place the
+            // card carries the Home tagline, in Home's own
+            // styling (serif italic, muted). The version and
+            // Active wallet lines above are unchanged. The
+            // settings_about key stays in the catalogues,
+            // uncalled (the §40 "exchange" precedent).
+            about.addView(TextView(this).apply {
+                text = tr("tagline")
+                textSize = 13f
+                setTextColor(MUTED)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+                setPadding(0, dp(4), 0, 0)
+            })
             button(col, tr("remove_wallet")) {
                 deleteFromMigration = false
                 deleteTargetId = activeWalletId

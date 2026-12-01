@@ -4382,3 +4382,140 @@ parallel:
   (§40.3) stand as the layout + theme record. No
   device testing — the owner's phone is the real
   test, as with every release.
+
+## 41. v0.9.6 — Back from Referrals returns to its opener; the Settings card tagline; Home fits (owner, 2 Dec 05:12–05:21 WIB)
+
+One bug fix and three polish items, all ordered from
+the owner's phone on 2 Dec 2026 with v0.9.5 installed:
+the bug report (05:12 WIB), the Settings card decision
+(05:16 WIB), and the two Home fit orders (05:19 WIB,
+corrected 05:21). versionCode 30 / versionName "0.9.6".
+
+### 41.1 The bug: Back on Referrals landed on Settings
+
+§40.2 moved Referrals' doors — the standalone Settings
+row was removed and the Home menu pill became the main
+door, the Orien Network account screen's button the
+other — but recorded in the same breath that "NavGraph
+is unchanged (REFERRALS' Back parent remains SETTINGS,
+as §35 pinned it)". Settings no longer opened the
+screen, yet Back still routed there: the owner opened
+Referrals from Home on his phone, pressed Back, and
+landed on Settings.
+
+The fix follows the graph's own origin-flag pattern
+(bookPicker, §34): NavGraph.parent gains a
+referralsFromHome flag, and REFERRALS' parent becomes
+the screen that opened it — HOME when the Home menu
+pill opened it, NETWORK_ACCOUNT when the account
+screen's button did. MainActivity holds the flag
+beside signInReturnScreen; it is set at exactly those
+two doors and nowhere else, so the screen's own
+repaints (retry, tab switch, a code applied) and the
+sign-in return (signInReturnScreen = REFERRALS) re-show
+the screen without touching it — the origin survives
+the sign-in detour — and onBackPressed resets it after
+use, like bookPicker. No destination is hardcoded to
+Settings anywhere in the path; Settings is simply no
+longer Referrals' parent at all.
+
+### 41.2 The audit: Referrals was the only stale parent
+
+Every other screen whose entry point moved or changed
+in §40 was checked against its parent: SWAP (the menu's
+Exchange pill left, the hero Swap pill remains — a Home
+door, parent HOME), BROWSER (the Apps pill — Home,
+parent HOME), SWAP_POST_BUY (the form restructured
+inside the Swap flow — parent SWAP, entered from
+SWAP), NETWORK_ACCOUNT (its Settings door intact —
+parent SETTINGS, never moved), SETTINGS itself (Home
+gear — parent HOME). All already return to the screen
+that opens them. Referrals was the only one affected.
+
+### 41.3 The Settings info card carries the tagline
+
+On the owner's explicit decision (05:16 WIB), the
+settings_about paragraph — the test-wallet / no-lock
+warning that closed the Settings info card — is
+deleted from the card in full, and in its place the
+card carries the Home tagline: tr("tagline"), "Built
+for the Quantum Age", in Home's own styling (serif
+italic, MUTED, 13sp). The version line and the Active
+wallet line above it are byte-for-byte as they were.
+The settings_about key stays in all sixteen
+catalogues, uncalled (the §40.1 "exchange" precedent);
+the key count is unchanged at 611.
+
+### 41.4 Home fits: a shorter Swap preview, a higher stack
+
+The owner's Home screenshot (05:19 WIB) showed the
+Swap preview card — five offers, "…and 12 more", "Tap
+to open Swap" — pushing the Explorer row off the
+bottom of the screen. His first order cut the preview
+to three offers; his correction (05:21 WIB) kept five
+and shrank the type instead. As corrected:
+
+- paintHomeSwap: the offer lines drop 14.5→13sp, and
+  the §38 serif loop's bottom paddings tighten again
+  (title 8→6dp, the middle lines 7→4dp, the closing
+  line still 0). The title, the five-offer cut (§28),
+  the "…and N more" line and "Tap to open Swap" all
+  stay; the Swap and Market screens' full lists are
+  untouched — this painter runs on Home only.
+- The whole stack rides higher (his 05:21 order with
+  it): show() gives HOME's column a 12dp top padding
+  instead of 20 (every other screen keeps 20), and
+  showHome's status row drops its top padding 10→6dp.
+  No block order or content changes anywhere; when
+  Home fits the viewport the flex spacers absorb the
+  difference, and when it overflows the stack simply
+  starts 12dp higher and runs ~23dp shorter in the
+  preview card.
+
+Modelled off-device (render-home-v096.py, the §40
+spec render with §41's numbers): the full column is
+1225dp against v0.9.5's modelled 1260dp — ~35dp
+shorter, the Explorer card's bottom edge at 1175dp.
+A spec model, not a device measurement: the owner's
+phone is the real test of the fit, as of the Back fix.
+
+### 41.5 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED — the §35 Referrals pin is re-pinned to §41:
+  parent(REFERRALS) = NETWORK_ACCOUNT (the account
+  door) and parent(REFERRALS, referralsFromHome) =
+  HOME, and the termination proof now runs every
+  screen over the adding × referralsFromHome flag
+  axes. Language tables stand at 611 keys × 16 (no
+  key added or removed); the §40 Home menu pins stand.
+- Rust bridge suite on the host: 19 passed, 0 failed,
+  1 ignored — the bridge is untouched by this release.
+- Release APK built by build-release-apk-v096.sh:
+  6,570,091 bytes (the byte count equals v0.9.4's and
+  v0.9.5's for the third release running; the content
+  differs), SHA-256
+  629082842b7ec0753f740c035ed71ceef3363c359d792c317563a758d22b7fef,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  versionCode 30 / versionName "0.9.6" (aapt badging).
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v096.py — the §21.4
+  pattern set + the §39 throwaway vector as documented
+  test material): 0 hits on the APK. The staging walk
+  reports 372 hits, every one of them documented test
+  material, identical in count and composition to
+  §40's: the §39 throwaway phrase's own word windows
+  in the two places §39 documents it (the bridge tests
+  and this file, 360), the §30 + §39 test secrets and
+  addresses across the tests, this file and the verify
+  scripts (11), and the one pre-existing harness
+  fixture of the owner's public Orien address in
+  UiLogicCheck.kt (1). The real wallet phrases, their
+  secrets, the second real address and the keystore
+  password match nowhere.
+- Home render home-v096-biru.png (§41.4) stands as
+  the layout record. No device testing — the owner's
+  phone is the real test, as with every release.
