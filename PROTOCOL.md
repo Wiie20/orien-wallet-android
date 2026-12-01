@@ -4519,3 +4519,92 @@ phone is the real test of the fit, as of the Back fix.
 - Home render home-v096-biru.png (§41.4) stands as
   the layout record. No device testing — the owner's
   phone is the real test, as with every release.
+
+## 42. v0.9.7 — Home rides higher still (owner, 2 Dec 06:12 WIB)
+
+### 42.1 The order, and what the two screenshots measure
+
+The owner installed v0.9.6 and confirmed its two other
+items on his phone — Explorer now shows, the Swap
+preview's small type is right — but Home's framing was
+still not the one he wants: "Bikin jadi pas, masih
+kurang keatas. Bikin jadi kaya ss yg ke 2" ("make it
+fit, it still needs to go higher — make it like the
+second screenshot"). He sent the pair: his v0.9.6 Home
+as it stands, and the target framing.
+
+Measured off the two 921×2048 images before any code
+was touched: aligning their row-brightness profiles
+band by band, the target is the current stack shifted
+up by a uniform 20px in every band from the wallet
+pill to the Explorer card (best-fit shift 19–20px per
+band, mean absolute error under 2 grey levels), and
+the sheet's top edge sits at the same row (y=88) in
+both — nothing inside the stack changes its spacing;
+the whole stack simply starts higher, leaving the
+Explorer card the same 20px further from the bottom
+edge. At his phone's density (~2.5px/dp) 20px ≈ 8dp.
+
+### 42.2 The change: one padding, 12→4dp
+
+show() gives HOME's column a 4dp top padding instead
+of §41's 12 (every other screen keeps the standard
+20). Top padding is the single lever that produces
+exactly the measured uniform shift: when Home's
+content overflows the viewport — the owner's case —
+the whole stack (pill, status line, header group,
+pills, menu, cards, Explorer) starts 8dp higher and
+nothing else moves; when it fits, the flex spacers
+absorb the difference as before. The status row keeps
+§41's 6dp top padding; no inter-block spacing, block
+order or content changes anywhere; the Swap preview
+is untouched (five offers at 13sp, as the owner
+confirmed), and Referrals, Settings and all other
+screens are byte-for-byte the v0.9.6 behaviour.
+
+### 42.3 The model
+
+render-home-v097.py (the §41 spec render with §42's
+number): the modelled column is 1217dp against
+v0.9.6's 1225dp, and the Explorer card's bottom edge
+sits at 1167dp against 1175dp — exactly the 8dp lift,
+no more, no less. Renders home-v097-biru.png and
+home-v097-ungu.png stand as the layout record. A spec
+model, not a device measurement: the owner's phone is
+the real test of the framing, as with every release.
+
+### 42.4 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED — language tables stand at 611 keys × 16 (no
+  key added or removed); the §41 Referrals navigation
+  pins and the §40 Home menu pins stand.
+- Rust bridge suite on the host: 19 passed, 0 failed,
+  1 ignored — the bridge is untouched by this release.
+- Release APK built by build-release-apk-v097.sh:
+  6,570,091 bytes (the byte count equals v0.9.4's,
+  v0.9.5's and v0.9.6's for the fourth release running;
+  the content differs), SHA-256
+  7d25b598948c9ff9a819a6b2f6bbbfbf0d7dc72d399570efc8ed1638848d1051,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  versionCode 31 / versionName "0.9.7" (aapt badging).
+  Permissions unchanged: INTERNET + CAMERA. (Build
+  note: the runtime killed the build's shell at
+  ~13.6 min while its Gradle daemon ran detached; the
+  daemon completed BUILD SUCCESSFUL in 18m 52s and the
+  versioned APK was copied from that fresh output.)
+- Secret scan (secret-scan-v097.py — the §21.4
+  pattern set + the §39 throwaway vector as documented
+  test material): 0 hits on the APK. The staging walk
+  reports 372 hits, every one of them documented test
+  material, identical in count and composition to
+  §41's. The real wallet phrases, their secrets, the
+  second real address and the keystore password match
+  nowhere.
+- Home renders home-v097-biru.png / home-v097-ungu.png
+  (§42.3) stand as the layout record. No device
+  testing — the owner's phone is the real test, as
+  with every release.

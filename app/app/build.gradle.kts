@@ -24,8 +24,8 @@ android {
         applicationId = "id.wiie.orienwallet"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.9.6"
+        versionCode = 31
+        versionName = "0.9.7"
     }
 
     signingConfigs {

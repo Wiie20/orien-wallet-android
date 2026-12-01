@@ -1441,8 +1441,18 @@ class MainActivity : Activity() {
         // scrolling). Home only: every other screen keeps
         // the 20dp top, and no block order or content
         // changes anywhere.
+        // §42 (v0.9.7, owner's order 2 Dec 2026 06:12 WIB):
+        // still not high enough on his phone — he sent the
+        // v0.9.6 screenshot beside the framing he wants,
+        // and the target is the same stack shifted up by a
+        // uniform ~20px (≈8dp at his density), sheet edge
+        // unmoved. So the top padding drops again, 12→4dp:
+        // in the overflow regime the whole stack — pill,
+        // status, header, blocks, Explorer — starts 8dp
+        // higher, and nothing else moves: no inter-block
+        // spacing, order or content changes anywhere.
         if (screen == Screen.HOME) {
-            column.setPadding(dp(20), dp(12), dp(20), dp(20))
+            column.setPadding(dp(20), dp(4), dp(20), dp(20))
         }
         build(column)
         val scroll = PullScrollView(this).apply {
