@@ -317,6 +317,8 @@ class MainActivity : Activity() {
         private const val REQ_CAMERA = 41
         private const val REQ_SCAN = 42
         private const val REQ_FILE = 43
+        /** The profile picture/banner pick (§35). */
+        private const val REQ_PROFILE_IMAGE = 44
 
         /** Hard UI deadline for one read-only fetch attempt (balance,
          * pending, board). Upstream allows 5 s per request but
@@ -452,6 +454,36 @@ class MainActivity : Activity() {
     // explorer path being shown ("address/<…>" or
     // "checkpoints/<n>"), rebuilt by goToScreen on Back.
     private var explorerTarget: String? = null
+
+    // Orien Network state (§35): the signed-in account as the
+    // bridge last returned it, the member profile being viewed,
+    // the pending wallet-link quote (the ONLY path to the link
+    // confirm — the quote the user approved), and the referral
+    // screen's tab + typed code, kept across its repaints.
+    private var networkMe: JSONObject? = null
+    private var networkAccountId = -1L
+    private var profileTargetId = -1L
+    private var linkQuote: JSONObject? = null
+    private var linkTargetAddress: String? = null
+    private var referralInviteTab = true
+    private var referralCodeText = ""
+    /** Where the Network sign-in returns to when it succeeds. */
+    private var signInReturnScreen = Screen.NETWORK_ACCOUNT
+    /** True while a picked banner (not picture) is in flight. */
+    private var pendingProfileImageBanner = false
+    /** Profile pictures already decoded this session, by name. */
+    private val networkImageCache = mutableMapOf<String, android.graphics.Bitmap>()
+    /** Member profiles fetched for the address book, by id; a
+     * null value marks a profile that isn't available. */
+    private val memberInfoCache = mutableMapOf<Long, JSONObject?>()
+    /** Book address -> the profile it belongs to (the board
+     * lookup), so a saved address groups under its member. */
+    private val bookLookup = mutableMapOf<String, JSONObject>()
+    /** The blocked people as the account screen last fetched
+     * them: ids for member cards, names for the Contacts/Send
+     * hiding rule (the desktop's). */
+    private var networkBlockedIds: Set<Long> = emptySet()
+    private var networkBlockedNames: List<String> = emptyList()
 
     // QR screen state (§23): which mode the screen shows, and
     // the address its scan mode last validated.
@@ -1269,6 +1301,18 @@ class MainActivity : Activity() {
             Screen.ADDRESS_EDIT -> showAddressEdit()
             Screen.EXPLORER -> showExplorer()
             Screen.EXPLORER_DETAIL -> explorerTarget?.let { showExplorerDetail(it) } ?: showExplorer()
+            Screen.NETWORK_ACCOUNT -> showNetworkAccount()
+            Screen.NETWORK_SIGNIN -> showNetworkSignIn()
+            Screen.NETWORK_EDIT -> showNetworkEdit()
+            Screen.NETWORK_LINK_CONFIRM ->
+                if (linkQuote != null) showLinkConfirm() else showNetworkAccount()
+            Screen.NETWORK_PROFILE ->
+                if (profileTargetId > 0) showMemberProfile(Screen.NETWORK_PROFILE) else showNetworkAccount()
+            Screen.MEMBER_DETAIL ->
+                if (profileTargetId > 0) showMemberProfile(Screen.MEMBER_DETAIL) else showAddressBook()
+            Screen.NETWORK_BLOCKED -> showNetworkBlocked()
+            Screen.NETWORK_DELETE -> showNetworkDelete()
+            Screen.REFERRALS -> showReferrals()
             else -> showHome()
         }
     }
@@ -1428,11 +1472,16 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun body(parent: LinearLayout, text: String, color: Int = SECONDARY, size: Float = 16f) {
+    private fun body(
+        parent: LinearLayout, text: String, color: Int = SECONDARY, size: Float = 16f,
+        bold: Boolean = false, mono: Boolean = false
+    ) {
         parent.addView(TextView(this).apply {
             this.text = text
             textSize = size
             setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            if (mono) typeface = android.graphics.Typeface.MONOSPACE
             setPadding(0, 0, 0, dp(12))
         })
     }
@@ -5105,6 +5154,47 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PROFILE_IMAGE) {
+            // The profile picture/banner pick (§35): read the
+            // picked image's bytes (capped at the board's own
+            // 10 MB) and upload them through the bridge; the
+            // edit screen then rebuilds with the new picture.
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                val bytes = try {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        val buffer = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(64 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = stream.read(chunk)
+                            if (n < 0) break
+                            total += n
+                            if (total > 10 * 1024 * 1024) break
+                            buffer.write(chunk, 0, n)
+                        }
+                        if (total > 10 * 1024 * 1024) null else buffer.toByteArray()
+                    }
+                } catch (_: Exception) { null }
+                if (bytes == null) {
+                    toast(tr("net_picture_too_big"))
+                } else {
+                    val banner = pendingProfileImageBanner
+                    backgroundBounded({
+                        parse(OrienBridge.nativeNetworkUploadImage(dir(), bytes, banner))
+                    }) { result ->
+                        if (result?.optBoolean("ok") == true) {
+                            networkImageCache.clear()
+                            if (screen == Screen.NETWORK_EDIT) showNetworkEdit()
+                        } else {
+                            toast(result?.optString("error")?.takeIf { it.isNotEmpty() }
+                                ?: tr("net_unreachable"))
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == REQ_FILE) {
             // The Browser's file chooser (§24): whatever the
             // picker or the camera produced goes back to the
@@ -5987,10 +6077,66 @@ class MainActivity : Activity() {
             fun paintList() {
                 listSlot.removeAllViews()
                 val book = Contacts.search(loadBook(), bookQuery)
-                if (book.isEmpty()) {
+                // Orien Network members (§35): a saved member
+                // shows as one card carrying all their verified
+                // wallets, and a saved address that belongs to a
+                // member (the board lookup, cached) groups under
+                // that member instead of standing loose — the
+                // desktop's Contacts grouping. Blocked people are
+                // hidden, by id and by name (the desktop's rule).
+                val query = bookQuery.trim().lowercase()
+                val groupedIds = LinkedHashSet<Long>()
+                for (entry in book) {
+                    val profile = bookLookup[entry.address] ?: continue
+                    val id = profile.optLong("id", -1)
+                    if (id > 0 && id !in networkBlockedIds) groupedIds.add(id)
+                }
+                val memberIds = LinkedHashSet<Long>()
+                for (member in loadMembers()) {
+                    if (member.id in networkBlockedIds) continue
+                    if (Network.isBlockedName(member.name, networkBlockedNames)) continue
+                    if (query.isNotEmpty() &&
+                        !member.name.lowercase().contains(query)) continue
+                    memberIds.add(member.id)
+                }
+                memberIds.addAll(groupedIds.filter { id ->
+                    query.isEmpty() || (bookLookup.values.firstOrNull { it.optLong("id") == id }
+                        ?.optString("name")?.lowercase()?.contains(query) == true)
+                })
+                for (id in memberIds) {
+                    val saved = loadMembers().firstOrNull { it.id == id }
+                    val info = memberInfoCache[id]
+                    val fetched = memberInfoCache.containsKey(id)
+                    val name = info?.optString("name")?.ifEmpty { null }
+                        ?: saved?.name
+                        ?: bookLookup.values.firstOrNull { it.optLong("id") == id }
+                            ?.optString("name")
+                        ?: continue
+                    val count = info?.optJSONArray("wallets")?.length()
+                    val c = card(listSlot)
+                    c.setOnClickListener {
+                        profileTargetId = id
+                        showMemberProfile(Screen.MEMBER_DETAIL)
+                    }
+                    body(c, name, PRIMARY, 17f)
+                    body(c, when (Network.memberSubtitle(count, fetched && info == null)) {
+                        "gone" -> tr("net_profile_unavailable")
+                        "none" -> tr("net_no_wallets")
+                        "one" -> tr("net_linked_one")
+                        "many" -> trf("net_linked_many", (count ?: 0).toString())
+                        else -> tr("net_member_sub")
+                    }, MUTED, 14.5f)
+                }
+                val loose = book.filter { entry ->
+                    val profile = bookLookup[entry.address]
+                    val grouped = profile != null && profile.optLong("id", -1) > 0 &&
+                        profile.optLong("id") !in networkBlockedIds
+                    !grouped && !Network.isBlockedName(entry.name, networkBlockedNames)
+                }
+                if (book.isEmpty() && memberIds.isEmpty()) {
                     body(listSlot, tr("book_empty"), SECONDARY, 16f)
                 }
-                for (entry in book) {
+                for (entry in loose) {
                     val c = card(listSlot)
                     c.setOnClickListener {
                         if (bookPicker) {
@@ -6012,6 +6158,45 @@ class MainActivity : Activity() {
                 }
             }
             paintList()
+            // §35 enrichment: with a Network session, fetch the
+            // blocked list, each saved member's profile, and the
+            // profile behind every saved address, then repaint
+            // with the grouping applied. Quiet when signed out.
+            if (boardSignedIn) {
+                refreshBlocked {
+                    if (screen != Screen.ADDRESS_BOOK) return@refreshBlocked
+                    val members = loadMembers()
+                    val addresses = loadBook().map { it.address }
+                    backgroundBounded({
+                        val infos = members.map { member ->
+                            member.id to parse(
+                                OrienBridge.nativeNetworkProfile(dir(), member.id))
+                        }
+                        val lookup = if (addresses.isEmpty()) null else parse(
+                            OrienBridge.nativeNetworkLookup(dir(), addresses.joinToString(",")))
+                        infos to lookup
+                    }) { fetched ->
+                        if (screen != Screen.ADDRESS_BOOK || fetched == null) {
+                            return@backgroundBounded
+                        }
+                        val (infos, lookup) = fetched
+                        for ((id, result) in infos) {
+                            memberInfoCache[id] =
+                                if (result.optBoolean("ok")) result.optJSONObject("profile") else null
+                        }
+                        val lookupObj = lookup?.optJSONObject("lookup")
+                        if (lookupObj != null) {
+                            val keys = lookupObj.keys()
+                            while (keys.hasNext()) {
+                                val address = keys.next()
+                                lookupObj.optJSONObject(address)
+                                    ?.let { bookLookup[address] = it }
+                            }
+                        }
+                        paintList()
+                    }
+                }
+            }
             searchField.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -7155,6 +7340,1072 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------ Orien Network (§35)
+
+    /** The saved-members file (the desktop's members.json) and
+     * the deleted-contacts tombstones, in this app's files dir —
+     * shared by every wallet, like the address book itself. */
+    private fun membersFile(): File = File(filesDir, "members.json")
+    private fun memberDeletedFile(): File = File(filesDir, "contacts-deleted.json")
+
+    private fun loadMembers(): List<Network.Member> =
+        Network.parseMembers(try { membersFile().readText() } catch (_: Exception) { null })
+
+    private fun storeMembers(members: List<Network.Member>) {
+        try { membersFile().writeText(Network.serializeMembers(members)) } catch (_: Exception) {}
+    }
+
+    private fun loadMemberDeleted(): Map<String, Long> =
+        Network.parseTombstones(try { memberDeletedFile().readText() } catch (_: Exception) { null })
+
+    private fun storeMemberDeleted(tombstones: Map<String, Long>) {
+        try { memberDeletedFile().writeText(Network.serializeTombstones(tombstones)) }
+        catch (_: Exception) {}
+    }
+
+    /** Save (or refresh) a member in the book, clearing any
+     * tombstone — the desktop's save_member. */
+    private fun saveMemberContact(id: Long, name: String) {
+        val now = System.currentTimeMillis() / 1000
+        Network.saveMember(loadMembers(), id, name, now)?.let { storeMembers(it) }
+        storeMemberDeleted(Network.withoutTombstone(loadMemberDeleted(), id))
+    }
+
+    /** Remove a member from the book and tombstone them, so a
+     * saved address of theirs doesn't quietly bring them back. */
+    private fun deleteMemberContact(id: Long) {
+        storeMembers(Network.deleteMember(loadMembers(), id))
+        storeMemberDeleted(
+            Network.withTombstone(loadMemberDeleted(), id, System.currentTimeMillis() / 1000)
+        )
+        memberInfoCache.remove(id)
+    }
+
+    private fun isMemberSaved(id: Long): Boolean = loadMembers().any { it.id == id }
+
+    /** A profile picture into an ImageView, decoded once and
+     * cached (the bridge caches the bytes on disk too). */
+    private fun loadNetworkImage(name: String, into: ImageView) {
+        if (name.isEmpty()) return
+        networkImageCache[name]?.let { into.setImageBitmap(it); return }
+        backgroundBounded({ parse(OrienBridge.nativeNetworkImage(dir(), name)) }) { result ->
+            val b64 = result?.optString("base64")?.takeIf { it.isNotEmpty() } ?: return@backgroundBounded
+            try {
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    networkImageCache[name] = bmp
+                    into.setImageBitmap(bmp)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** Fetch the blocked list once per screen that needs it; the
+     * Contacts/Send hiding rule reads the cached names. */
+    private fun refreshBlocked(done: () -> Unit) {
+        backgroundBounded({ parse(OrienBridge.nativeNetworkBlocked(dir())) }) { result ->
+            val blocked = result?.optJSONArray("blocked")
+            if (result?.optBoolean("ok") == true && blocked != null) {
+                val ids = mutableSetOf<Long>()
+                val names = mutableListOf<String>()
+                for (i in 0 until blocked.length()) {
+                    val entry = blocked.optJSONObject(i) ?: continue
+                    val id = entry.optLong("id", -1)
+                    if (id > 0) ids.add(id)
+                    entry.optString("name").takeIf { it.isNotEmpty() }?.let { names.add(it) }
+                }
+                networkBlockedIds = ids
+                networkBlockedNames = names
+            }
+            done()
+        }
+    }
+
+    /** Hand an address to Send (the member cards' Send buttons):
+     * the recipient filled, the quote refreshed. */
+    private fun sendToAddress(address: String) {
+        bookPicker = false
+        showSend()
+        sendToField?.setText(address)
+        updateQuote()
+    }
+
+    /**
+     * The Orien Network account screen: the signed-in profile,
+     * its wallets and where each link stands, and people search.
+     * The session is the board session (one cookie in the
+     * bridge); signing in here signs the board in too, as on
+     * desktop. Phone comfort (§35): every action is a full-width
+     * 48dp+ button, cards pad 16dp, body text 15.5dp+.
+     */
+    private fun showNetworkAccount() {
+        show(Screen.NETWORK_ACCOUNT, secure = false) { col ->
+            title(col, tr("net_title"))
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            body(slot, tr("loading"), SECONDARY, 15.5f)
+            backgroundBounded({ parse(OrienBridge.nativeNetworkMe(dir())) }) { me ->
+                if (screen != Screen.NETWORK_ACCOUNT) return@backgroundBounded
+                slot.removeAllViews()
+                if (me == null || !me.optBoolean("ok")) {
+                    body(slot, tr("net_unreachable"), SECONDARY, 15.5f)
+                    button(slot, tr("net_retry"), filled = true) { showNetworkAccount() }
+                    return@backgroundBounded
+                }
+                if (!me.optBoolean("signed_in")) {
+                    boardSignedIn = false
+                    body(slot, tr("net_signin_body"), SECONDARY, 15.5f)
+                    button(slot, tr("sign_in"), filled = true) {
+                        signInStep = 0
+                        signInReturnScreen = Screen.NETWORK_ACCOUNT
+                        showNetworkSignIn()
+                    }
+                    return@backgroundBounded
+                }
+                boardSignedIn = true
+                networkMe = me
+                networkAccountId = me.optLong("id", -1)
+                paintNetworkAccount(slot, me)
+            }
+        }
+    }
+
+    private fun paintNetworkAccount(slot: LinearLayout, me: JSONObject) {
+        // The profile card: picture, name, bio, socials.
+        val card = card(slot)
+        val picture = me.optString("picture")
+        if (picture.isNotEmpty()) {
+            val img = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+                    .apply { bottomMargin = dp(10) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            card.addView(img)
+            loadNetworkImage(picture, img)
+        }
+        body(card, me.optString("name"), PRIMARY, 20f, bold = true)
+        me.optString("email").takeIf { it.isNotEmpty() }
+            ?.let { body(card, trf("net_email_line", it), MUTED, 14.5f) }
+        me.optString("bio").takeIf { it.isNotEmpty() }
+            ?.let { body(card, it, SECONDARY, 15.5f) }
+        val contact = me.optJSONObject("contact")
+        if (contact != null) {
+            contact.optString("telegram").takeIf { it.isNotEmpty() }
+                ?.let { body(card, "Telegram: @$it", MUTED, 14.5f) }
+            contact.optString("x").takeIf { it.isNotEmpty() }
+                ?.let { body(card, "X: @$it", MUTED, 14.5f) }
+            contact.optString("discord").takeIf { it.isNotEmpty() }
+                ?.let { body(card, "Discord: $it", MUTED, 14.5f) }
+        }
+        val fromKey = when (Network.messagesFrom(me.optString("messages_from"))) {
+            "talked" -> "net_dm_talked"
+            "nobody" -> "net_dm_nobody"
+            else -> "net_dm_everyone"
+        }
+        body(card, "${tr("net_messages_from")}: ${tr(fromKey)}", MUTED, 14.5f)
+        me.optString("wallet").takeIf { it.isNotEmpty() }
+            ?.let { body(card, trf("net_paid_line", shortAddress(it)), MUTED, 14.5f) }
+
+        button(slot, tr("net_edit_profile"), filled = true) { showNetworkEdit() }
+        buttonRow(slot,
+            styledButton(tr("ref_title"), filled = false) { showReferrals() },
+            styledButton(tr("net_blocked_title"), filled = false) { showNetworkBlocked() })
+
+        // Wallets and their links.
+        body(slot, tr("net_wallets_title"), PRIMARY, 17f, bold = true)
+        body(slot, tr("net_wallets_body"), SECONDARY, 15.5f)
+        val walletSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        slot.addView(walletSlot)
+        body(walletSlot, tr("loading"), SECONDARY, 15.5f)
+        backgroundBounded({ parse(OrienBridge.nativeNetworkWalletStates(dir())) }) { result ->
+            if (screen != Screen.NETWORK_ACCOUNT) return@backgroundBounded
+            walletSlot.removeAllViews()
+            val states = result?.optJSONArray("wallets")
+            if (result?.optBoolean("ok") != true || states == null) {
+                body(walletSlot, tr("net_unreachable"), SECONDARY, 15.5f)
+                return@backgroundBounded
+            }
+            paintNetworkWallets(walletSlot, me, states)
+        }
+
+        // Find people.
+        body(slot, tr("net_search_title"), PRIMARY, 17f, bold = true)
+        val searchField = textField(slot, tr("net_search_hint"),
+            InputType.TYPE_CLASS_TEXT)
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        slot.addView(results)
+        button(slot, tr("explorer_search"), filled = true) { btn ->
+            val query = searchField.text.toString().trim()
+            if (query.isEmpty()) return@button
+            results.removeAllViews()
+            runSwapAction(btn, { parse(OrienBridge.nativeNetworkSearch(dir(), query)) }) { result ->
+                if (screen != Screen.NETWORK_ACCOUNT) return@runSwapAction
+                results.removeAllViews()
+                val profiles = result.optJSONArray("profiles")
+                if (!result.optBoolean("ok") || profiles == null || profiles.length() == 0) {
+                    body(results, tr("net_search_empty"), SECONDARY, 15.5f)
+                    return@runSwapAction
+                }
+                for (i in 0 until profiles.length()) {
+                    val profile = profiles.optJSONObject(i) ?: continue
+                    val id = profile.optLong("id", -1)
+                    if (id <= 0 || id == networkAccountId) continue
+                    val row = card(results)
+                    body(row, profile.optString("name"), PRIMARY, 16.5f, bold = true)
+                    val count = profile.optJSONArray("wallets")?.length() ?: 0
+                    body(row, when (Network.memberSubtitle(count, false)) {
+                        "none" -> tr("net_no_wallets")
+                        "one" -> tr("net_linked_one")
+                        else -> trf("net_linked_many", count.toString())
+                    }, MUTED, 14.5f)
+                    button(row, tr("net_member_view"), filled = false) {
+                        profileTargetId = id
+                        showMemberProfile(Screen.NETWORK_PROFILE)
+                    }
+                }
+            }
+        }
+
+        button(slot, tr("net_sign_out"), filled = false) { btn ->
+            busyButton(btn, { parse(OrienBridge.nativeNetworkSignOut(dir())) }) { result ->
+                if (result.optBoolean("ok")) {
+                    boardSignedIn = false
+                    networkMe = null
+                    networkAccountId = -1
+                    showNetworkAccount()
+                } else {
+                    toast(result.optString("error", tr("net_unreachable")))
+                }
+            }
+        }
+        button(slot, tr("net_delete_account"), filled = false) { showNetworkDelete() }
+    }
+
+    /** One card per wallet on the profile: its link state and
+     * the actions that state allows (the desktop's rows). */
+    private fun paintNetworkWallets(slot: LinearLayout, me: JSONObject, states: JSONArray) {
+        val rows = mutableListOf<JSONObject>()
+        var activePresent = false
+        for (i in 0 until states.length()) {
+            val state = states.optJSONObject(i) ?: continue
+            if (state.optString("address") == walletAddress) activePresent = true
+            rows.add(state)
+        }
+        if (!activePresent && !walletAddress.isNullOrEmpty()) {
+            rows.add(JSONObject()
+                .put("address", walletAddress)
+                .put("verified", false))
+        }
+        val paidWallet = me.optString("wallet")
+        for (state in rows) {
+            val address = state.optString("address")
+            if (address.isEmpty()) continue
+            val verified = state.optBoolean("verified")
+            val devnet = optText(state, "solana_devnet")
+            val linked = verified && devnet != null
+            val isActive = address == walletAddress
+            val row = card(slot)
+            val label = state.optString("name").ifEmpty {
+                walletEntries.firstOrNull { it.address == address }?.label
+                    ?: if (isActive) tr("net_active_wallet") else tr("net_wallet_label")
+            }
+            body(row, label, PRIMARY, 16.5f, bold = true)
+            body(row, "ORN ${shortAddress(address)}", MUTED, 14.5f, mono = true)
+            if (devnet != null) body(row, "SOL ${shortAddress(devnet)}", MUTED, 14.5f, mono = true)
+            body(row, tr(when {
+                linked -> "net_status_linked"
+                verified -> "net_status_orn_linked"
+                else -> "net_status_not_linked"
+            }), if (linked) android.graphics.Color.parseColor("#0e7a3d") else SECONDARY, 15f)
+            if (address == paidWallet) body(row, tr("net_paid_badge"), android.graphics.Color.parseColor("#0e7a3d"), 14.5f)
+            // Link actions only for the loaded wallet: signing a
+            // proof needs its keys in hand (the bridge enforces
+            // the same rule).
+            if (isActive && !linked) {
+                button(row, tr(if (verified) "net_finish_linking" else "net_link_wallet"),
+                    filled = true) { btn ->
+                    runSwapAction(btn, {
+                        parse(OrienBridge.nativeNetworkVerifyQuote(dir(), networkAccountId, address))
+                    }) { quote ->
+                        if (!quote.optBoolean("ok")) {
+                            toast(quote.optString("error", tr("net_unreachable")))
+                            return@runSwapAction
+                        }
+                        if (quote.optBoolean("linked")) {
+                            toast(tr("net_link_done"))
+                            showNetworkAccount()
+                            return@runSwapAction
+                        }
+                        // The quote is the ONLY way onto the
+                        // confirm screen: nothing is sent from
+                        // here, ever.
+                        linkQuote = quote
+                        linkTargetAddress = address
+                        showLinkConfirm()
+                    }
+                }
+            }
+            if (verified && address != paidWallet) {
+                button(row, tr("net_set_paid"), filled = false) { btn ->
+                    busyButton(btn, {
+                        parse(OrienBridge.nativeNetworkSetPaidWallet(dir(), address))
+                    }) { result ->
+                        if (result.optBoolean("ok")) showNetworkAccount()
+                        else toast(result.optString("error", tr("net_unreachable")))
+                    }
+                }
+            }
+            if (state.has("to") || verified) {
+                var armed = false
+                lateinit var unlinkBtn: Button
+                unlinkBtn = button(row, tr("net_unlink"), filled = false) { btn ->
+                    if (!armed) {
+                        armed = true
+                        btn.text = trf("net_unlink_arm", label)
+                        return@button
+                    }
+                    busyButton(btn, {
+                        parse(OrienBridge.nativeNetworkRemoveWallet(dir(), networkAccountId, address))
+                    }) { result ->
+                        if (result.optBoolean("ok")) showNetworkAccount()
+                        else {
+                            toast(result.optString("error", tr("net_unreachable")))
+                            armed = false
+                            unlinkBtn.text = tr("net_unlink")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The wallet-link confirm — the ONLY screen that can start a
+     * link payment, reached only with a fresh quote in hand. It
+     * shows the exact amount and destination the quote returned
+     * plus the desktop's public-profile warning, and its confirm
+     * button is the only caller of nativeNetworkLinkConfirm in
+     * the app: nothing sends without this tap. The bridge
+     * re-reads the proof and refuses a quote that went stale.
+     */
+    private fun showLinkConfirm() {
+        val quote = linkQuote ?: run { showNetworkAccount(); return }
+        val address = linkTargetAddress ?: walletAddress ?: ""
+        show(Screen.NETWORK_LINK_CONFIRM, secure = false) { col ->
+            title(col, trf("net_link_title",
+                walletEntries.firstOrNull { it.address == address }?.label
+                    ?: tr("net_active_wallet")))
+            body(col, tr("net_link_public"), SECONDARY, 15.5f)
+            val payment = optText(quote, "payment")
+            val to = quote.optString("to")
+            val card = card(col)
+            body(card, trf("net_link_to_line", shortAddress(to)), PRIMARY, 16f, mono = true)
+            if (payment != null) {
+                val units = Network.parseOrnUnits(payment) ?: BigInteger.ZERO
+                val fee = FeeMath.feeUnits(units)
+                body(card, trf("net_link_amount_line", payment), PRIMARY, 16f)
+                body(card, trf("net_link_fee_line", formatOrn(fee.toString())), SECONDARY, 15f)
+                body(card, trf("net_link_total_line",
+                    formatOrn(units.add(fee).toString())), PRIMARY, 16f, bold = true)
+            } else {
+                body(card, tr("net_link_no_payment"), PRIMARY, 16f)
+            }
+            val error = errorLabel(col)
+            val confirmBtn = button(col,
+                if (payment != null) trf("net_link_send_btn", payment!!) else tr("net_link_finish_btn"),
+                filled = true) { btn ->
+                busyButton(btn, {
+                    parse(OrienBridge.nativeNetworkLinkConfirm(
+                        dir(), networkAccountId, address, to, payment ?: ""))
+                }) { result ->
+                    if (result.optBoolean("ok")) {
+                        linkQuote = null
+                        linkTargetAddress = null
+                        toast(tr("net_link_done"))
+                        showNetworkAccount()
+                    } else {
+                        error.text = result.optString("error", tr("net_unreachable"))
+                    }
+                }
+            }
+            if (payment != null) {
+                // The desktop's short-balance check, shown before
+                // the user can tap: the link needs the amount plus
+                // its fee in hand.
+                val units = Network.parseOrnUnits(payment) ?: BigInteger.ZERO
+                val total = units.add(FeeMath.feeUnits(units))
+                backgroundBounded({ parse(OrienBridge.nativeGetBalance()) }) { balance ->
+                    if (screen != Screen.NETWORK_LINK_CONFIRM) return@backgroundBounded
+                    val spendable = try {
+                        BigInteger(balance?.optString("spendableUnits") ?: "0")
+                    } catch (_: Exception) { BigInteger.ZERO }
+                    if (balance?.optBoolean("ok") == true && spendable < total) {
+                        error.text = tr("net_link_short")
+                        confirmBtn.isEnabled = false
+                    }
+                }
+            }
+            button(col, tr("cancel"), filled = false) {
+                linkQuote = null
+                linkTargetAddress = null
+                showNetworkAccount()
+            }
+        }
+    }
+
+    /**
+     * A member's public profile — the same view from a search
+     * (NETWORK_PROFILE) and from the address book (MEMBER_DETAIL):
+     * their linked wallets with Send buttons, save/remove as a
+     * contact, block and report. Desktop: "people are paid from
+     * Send, found by name" — there is no profile tip, and none is
+     * invented here.
+     */
+    private fun showMemberProfile(asScreen: Screen) {
+        val id = profileTargetId
+        show(asScreen, secure = false) { col ->
+            title(col, tr("net_member_title"))
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            body(slot, tr("loading"), SECONDARY, 15.5f)
+            backgroundBounded({ parse(OrienBridge.nativeNetworkProfile(dir(), id)) }) { result ->
+                if (screen != asScreen) return@backgroundBounded
+                slot.removeAllViews()
+                val profile = result?.optJSONObject("profile")
+                if (result?.optBoolean("ok") != true || profile == null) {
+                    body(slot, tr("net_profile_unavailable"), SECONDARY, 15.5f)
+                    return@backgroundBounded
+                }
+                paintMemberProfile(slot, asScreen, profile)
+            }
+        }
+    }
+
+    private fun paintMemberProfile(slot: LinearLayout, asScreen: Screen, profile: JSONObject) {
+        val id = profile.optLong("id", profileTargetId)
+        val name = profile.optString("name")
+        if (name.isNotEmpty()) saveMemberContact(id, name)
+        val card = card(slot)
+        val picture = profile.optString("picture")
+        if (picture.isNotEmpty()) {
+            val img = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+                    .apply { bottomMargin = dp(10) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            card.addView(img)
+            loadNetworkImage(picture, img)
+        }
+        body(card, name, PRIMARY, 20f, bold = true)
+        profile.optString("bio").takeIf { it.isNotEmpty() }
+            ?.let { body(card, it, SECONDARY, 15.5f) }
+        val contact = profile.optJSONObject("contact")
+        if (contact != null) {
+            contact.optString("telegram").takeIf { it.isNotEmpty() }
+                ?.let { body(card, "Telegram: @$it", MUTED, 14.5f) }
+            contact.optString("x").takeIf { it.isNotEmpty() }
+                ?.let { body(card, "X: @$it", MUTED, 14.5f) }
+            contact.optString("discord").takeIf { it.isNotEmpty() }
+                ?.let { body(card, "Discord: $it", MUTED, 14.5f) }
+        }
+        val wallets = profile.optJSONArray("wallets")
+        body(slot, tr("net_wallets_title"), PRIMARY, 17f, bold = true)
+        if (wallets == null || wallets.length() == 0) {
+            body(slot, tr("net_no_wallets"), SECONDARY, 15.5f)
+        } else {
+            for (i in 0 until wallets.length()) {
+                val wallet = wallets.optJSONObject(i) ?: continue
+                val address = wallet.optString("address")
+                if (address.isEmpty()) continue
+                val row = card(slot)
+                body(row, wallet.optString("name").ifEmpty { tr("net_wallet_label") },
+                    PRIMARY, 16.5f, bold = true)
+                body(row, "ORN ${shortAddress(address)}", MUTED, 14.5f, mono = true)
+                optText(wallet, "solana_devnet")
+                    ?.let { body(row, "SOL ${shortAddress(it)}", MUTED, 14.5f, mono = true) }
+                button(row, tr("net_send_orn"), filled = true) { sendToAddress(address) }
+            }
+        }
+        // Save/remove as a contact. Viewing a profile saves the
+        // member (the desktop's rule); removal is explicit and
+        // tombstones them.
+        if (isMemberSaved(id)) {
+            var armed = false
+            button(slot, tr("net_remove_contact"), filled = false) { btn ->
+                if (!armed) {
+                    armed = true
+                    btn.text = trf("net_remove_contact_arm", name)
+                    return@button
+                }
+                deleteMemberContact(id)
+                toast(tr("net_removed"))
+                if (asScreen == Screen.MEMBER_DETAIL) showAddressBook() else showMemberProfile(asScreen)
+            }
+        }
+        // Block / unblock / report.
+        if (profile.optBoolean("blocked")) {
+            button(slot, tr("net_unblock"), filled = false) { btn ->
+                busyButton(btn, { parse(OrienBridge.nativeNetworkBlock(dir(), id, false)) }) { result ->
+                    if (result.optBoolean("ok")) showMemberProfile(asScreen)
+                    else toast(result.optString("error", tr("net_unreachable")))
+                }
+            }
+        } else if (networkAccountId > 0 && id != networkAccountId) {
+            var armed = false
+            button(slot, tr("net_block"), filled = false) { btn ->
+                if (!armed) {
+                    armed = true
+                    btn.text = trf("net_block_arm", name)
+                    return@button
+                }
+                busyButton(btn, { parse(OrienBridge.nativeNetworkBlock(dir(), id, true)) }) { result ->
+                    if (result.optBoolean("ok")) {
+                        networkBlockedIds = networkBlockedIds + id
+                        if (name.isNotEmpty()) networkBlockedNames = networkBlockedNames + name
+                        toast(tr("net_blocked_done"))
+                        if (asScreen == Screen.MEMBER_DETAIL) showAddressBook()
+                        else showNetworkAccount()
+                    } else toast(result.optString("error", tr("net_unreachable")))
+                }
+            }
+            body(slot, tr("net_report"), PRIMARY, 15.5f, bold = true)
+            val reasonField = textField(slot, tr("net_report_hint"), InputType.TYPE_CLASS_TEXT)
+            val error = errorLabel(slot)
+            button(slot, tr("net_report_send"), filled = false) { btn ->
+                val reason = reasonField.text.toString().trim()
+                if (reason.isEmpty()) {
+                    error.text = tr("net_report_hint")
+                    return@button
+                }
+                busyButton(btn, { parse(OrienBridge.nativeNetworkReport(dir(), id, reason)) }) { result ->
+                    if (result.optBoolean("ok")) toast(tr("net_report_done"))
+                    else error.text = result.optString("error", tr("net_unreachable"))
+                }
+            }
+        }
+    }
+
+    /** The blocked list, with an Unblock per person. */
+    private fun showNetworkBlocked() {
+        show(Screen.NETWORK_BLOCKED, secure = false) { col ->
+            title(col, tr("net_blocked_title"))
+            body(col, tr("net_blocked_body"), SECONDARY, 15.5f)
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            body(slot, tr("loading"), SECONDARY, 15.5f)
+            backgroundBounded({ parse(OrienBridge.nativeNetworkBlocked(dir())) }) { result ->
+                if (screen != Screen.NETWORK_BLOCKED) return@backgroundBounded
+                slot.removeAllViews()
+                val blocked = result?.optJSONArray("blocked")
+                if (result?.optBoolean("ok") != true || blocked == null) {
+                    body(slot, tr("net_unreachable"), SECONDARY, 15.5f)
+                    return@backgroundBounded
+                }
+                if (blocked.length() == 0) {
+                    body(slot, tr("net_blocked_empty"), SECONDARY, 15.5f)
+                    return@backgroundBounded
+                }
+                for (i in 0 until blocked.length()) {
+                    val entry = blocked.optJSONObject(i) ?: continue
+                    val id = entry.optLong("id", -1)
+                    if (id <= 0) continue
+                    val row = card(slot)
+                    body(row, entry.optString("name"), PRIMARY, 16.5f, bold = true)
+                    button(row, tr("net_unblock"), filled = false) { btn ->
+                        busyButton(btn, {
+                            parse(OrienBridge.nativeNetworkBlock(dir(), id, false))
+                        }) { unblocked ->
+                            if (unblocked.optBoolean("ok")) showNetworkBlocked()
+                            else toast(unblocked.optString("error", tr("net_unreachable")))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Delete the Network account: type the account name to be
+     * sure (the bridge sends it as the board's confirm). */
+    private fun showNetworkDelete() {
+        val me = networkMe
+        if (me == null) { showNetworkAccount(); return }
+        show(Screen.NETWORK_DELETE, secure = false) { col ->
+            title(col, tr("net_delete_title"))
+            body(col, tr("net_delete_body"), SECONDARY, 15.5f)
+            val nameField = textField(col, tr("net_delete_name_hint"), InputType.TYPE_CLASS_TEXT)
+            val error = errorLabel(col)
+            button(col, tr("net_delete_go"), filled = true) { btn ->
+                val typed = nameField.text.toString().trim()
+                if (typed != me.optString("name")) {
+                    error.text = tr("net_delete_name_hint")
+                    return@button
+                }
+                busyButton(btn, { parse(OrienBridge.nativeNetworkDeleteAccount(dir(), typed)) }) { result ->
+                    if (result.optBoolean("ok")) {
+                        boardSignedIn = false
+                        networkMe = null
+                        networkAccountId = -1
+                        toast(tr("net_deleted"))
+                        showHome()
+                    } else {
+                        error.text = result.optString("error", tr("net_unreachable"))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Referrals — the desktop's two tabs and its rules verbatim:
+     * 7 ORN each side, at most 5 friends, the code applies within
+     * 12 hours of the friend's account being created, and the
+     * friend earns mining rewards in 10 separate hours. Mining
+     * itself is NOT in this app (the owner's standing order): the
+     * claim states say so, exactly as the desktop says on a phone.
+     */
+    private fun showReferrals() {
+        show(Screen.REFERRALS, secure = false) { col ->
+            title(col, tr("ref_title"))
+            val slot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(slot)
+            body(slot, tr("loading"), SECONDARY, 15.5f)
+            backgroundBounded({ parse(OrienBridge.nativeNetworkMe(dir())) }) { me ->
+                if (screen != Screen.REFERRALS) return@backgroundBounded
+                slot.removeAllViews()
+                if (me == null || !me.optBoolean("ok")) {
+                    body(slot, tr("net_unreachable"), SECONDARY, 15.5f)
+                    button(slot, tr("net_retry"), filled = true) { showReferrals() }
+                    return@backgroundBounded
+                }
+                if (!me.optBoolean("signed_in")) {
+                    boardSignedIn = false
+                    body(slot, tr("ref_signin"), SECONDARY, 15.5f)
+                    button(slot, tr("sign_in"), filled = true) {
+                        signInStep = 0
+                        signInReturnScreen = Screen.REFERRALS
+                        showNetworkSignIn()
+                    }
+                    return@backgroundBounded
+                }
+                boardSignedIn = true
+                networkMe = me
+                networkAccountId = me.optLong("id", networkAccountId)
+                // Tabs: two big buttons, the current one marked.
+                val tabRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(14) }
+                }
+                slot.addView(tabRow)
+                for (invite in listOf(true, false)) {
+                    val btn = styledButton(
+                        (if (referralInviteTab == invite) "● " else "○ ") +
+                            tr(if (invite) "ref_invite_tab" else "ref_code_tab"),
+                        filled = referralInviteTab == invite
+                    ) { referralInviteTab = invite; showReferrals() }
+                    btn.textSize = 15.5f
+                    btn.minHeight = dp(52)
+                    btn.layoutParams = LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        .apply { marginEnd = dp(6) }
+                    tabRow.addView(btn)
+                }
+                val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                slot.addView(content)
+                backgroundBounded({ parse(OrienBridge.nativeNetworkReferrals(dir())) }) { result ->
+                    if (screen != Screen.REFERRALS) return@backgroundBounded
+                    content.removeAllViews()
+                    val referrals = result?.optJSONObject("referrals")
+                    if (result?.optBoolean("ok") != true || referrals == null) {
+                        body(content, tr("net_unreachable"), SECONDARY, 15.5f)
+                        return@backgroundBounded
+                    }
+                    if (referralInviteTab) paintReferralInvite(content, referrals)
+                    else paintReferralCode(content, referrals)
+                }
+            }
+        }
+    }
+
+    private fun paintReferralInvite(slot: LinearLayout, referrals: JSONObject) {
+        body(slot, tr("ref_invite_heading"), PRIMARY, 17f, bold = true)
+        val active = referrals.optBoolean("active")
+        val open = referrals.optBoolean("open")
+        val completed = referrals.optLong("completed")
+        val limit = referrals.optLong("invite_limit", 5)
+        val status = Network.inviteStatus(active, open,
+            referrals.optBoolean("can_invite"), completed, limit)
+        when (status) {
+            "not_opened" -> body(slot, tr("ref_not_opened"), SECONDARY, 15.5f)
+            "reserved" -> body(slot, tr("ref_reserved"), SECONDARY, 15.5f)
+            "limit" -> body(slot, tr("ref_limit"), SECONDARY, 15.5f)
+            "link_for_code" -> {
+                body(slot, tr("ref_link_first"), SECONDARY, 15.5f)
+                button(slot, tr("net_link_wallet"), filled = true) { showNetworkAccount() }
+            }
+        }
+        val code = referrals.optString("code")
+        if (code.isNotEmpty()) {
+            val codeCard = card(slot)
+            body(codeCard, tr("ref_your_code"), MUTED, 14.5f)
+            body(codeCard, code, PRIMARY, 24f, bold = true, mono = true)
+            button(codeCard, tr("copy"), filled = false) { copyText("Orien referral code", code) }
+            val link = referrals.optString("link")
+            if (link.isNotEmpty()) {
+                button(codeCard, tr("ref_copy_link"), filled = false) {
+                    copyText("Orien referral link", link)
+                }
+            }
+        }
+        val stats = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+        }
+        slot.addView(stats)
+        fun stat(label: String, value: String) {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginEnd = dp(6) }
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+            }
+            val valueView = TextView(this).apply {
+                text = value
+                textSize = 19f
+                setTextColor(PRIMARY)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val labelView = TextView(this).apply {
+                text = label
+                textSize = 13.5f
+                setTextColor(MUTED)
+            }
+            cell.addView(valueView)
+            cell.addView(labelView)
+            stats.addView(cell)
+        }
+        stat(tr("ref_qualified"), "$completed/$limit")
+        stat(tr("ref_in_progress"),
+            Network.inProgress(referrals.optLong("invited"), completed, open).toString())
+        stat(tr("ref_orn_paid"), referrals.opt("paid")?.toString() ?: "0")
+        body(slot, "1. ${tr("ref_step_share")}", SECONDARY, 15f)
+        body(slot, "2. ${tr("ref_step_apply")}", SECONDARY, 15f)
+        body(slot, "3. ${tr("ref_step_mine")}", SECONDARY, 15f)
+        body(slot, "4. ${tr("ref_step_earn")}", SECONDARY, 15f)
+    }
+
+    private fun paintReferralCode(slot: LinearLayout, referrals: JSONObject) {
+        val claim = referrals.optJSONObject("claim")
+        if (claim != null) {
+            body(slot, tr("ref_progress_heading"), PRIMARY, 17f, bold = true)
+            val required = if (referrals.has("hours_required"))
+                referrals.optLong("hours_required") else claim.optLong("hours_required", 10)
+            val hours = claim.optLong("hours")
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = required.toInt().coerceAtLeast(1)
+                progress = hours.toInt().coerceIn(0, max)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(14)
+                ).apply { bottomMargin = dp(10) }
+            }
+            slot.addView(bar)
+            body(slot, trf("ref_hours_line", hours.toString(), required.toString()),
+                PRIMARY, 16f)
+            when (Network.claimState(claim.optString("status"),
+                claim.optBoolean("verified"), hours, required)) {
+                "paid" -> body(slot, tr("ref_claim_paid"), android.graphics.Color.parseColor("#0e7a3d"), 15.5f)
+                "qualified" -> body(slot, tr("ref_claim_qualified"), SECONDARY, 15.5f)
+                "closed" -> body(slot, tr("ref_claim_closed"), SECONDARY, 15.5f)
+                "link_wallet" -> {
+                    body(slot, tr("ref_claim_link"), SECONDARY, 15.5f)
+                    button(slot, tr("net_link_wallet"), filled = true) { showNetworkAccount() }
+                }
+                "reserve_pending" -> body(slot, tr("ref_claim_pending_reserve"), SECONDARY, 15.5f)
+                "mine" -> {
+                    val miningWallet = optText(claim, "mining_wallet")
+                    if (miningWallet == null || miningWallet == walletAddress) {
+                        body(slot, tr("ref_claim_mine_phone"), SECONDARY, 15.5f)
+                    } else {
+                        body(slot, trf("ref_claim_mine_wallet", shortAddress(miningWallet)),
+                            SECONDARY, 15.5f)
+                    }
+                }
+            }
+        } else if (referrals.optBoolean("can_claim")) {
+            body(slot, tr("ref_code_heading"), PRIMARY, 17f, bold = true)
+            val codeField = textField(slot, tr("ref_code_hint"), InputType.TYPE_CLASS_TEXT)
+            codeField.setText(referralCodeText)
+            codeField.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    referralCodeText = s?.toString() ?: ""
+                }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+            val error = errorLabel(slot)
+            button(slot, tr("ref_apply"), filled = true) { btn ->
+                val code = Network.referralCode(codeField.text.toString())
+                if (code == null) {
+                    error.text = tr("ref_code_bad")
+                    return@button
+                }
+                runSwapAction(btn, {
+                    parse(OrienBridge.nativeNetworkApplyReferral(dir(), code))
+                }) { result ->
+                    if (result.optBoolean("ok")) {
+                        referralCodeText = ""
+                        showReferrals()
+                    } else {
+                        error.text = result.optString("error", tr("net_unreachable"))
+                    }
+                }
+            }
+        } else if (referrals.optBoolean("open")) {
+            val closedCard = card(slot)
+            body(closedCard, tr("ref_window_closed_title"), PRIMARY, 16.5f, bold = true)
+            body(closedCard, tr("ref_window_closed_body"), SECONDARY, 15f)
+        }
+        body(slot, "1. ${tr("ref_step_signin")}", SECONDARY, 15f)
+        body(slot, "2. ${tr("ref_step_enter")}", SECONDARY, 15f)
+        body(slot, "3. ${tr("ref_step_link")}", SECONDARY, 15f)
+        body(slot, "4. ${tr("ref_step_rewards")}", SECONDARY, 15f)
+        body(slot, "5. ${tr("ref_step_each")}", SECONDARY, 15f)
+    }
+
+    /** The Network sign-in: the board's email → code → name
+     * steps, returning to the screen that asked. */
+    private fun showNetworkSignIn() {
+        show(Screen.NETWORK_SIGNIN, secure = false) { col ->
+            title(col, tr("sign_in_board"))
+            when (signInStep) {
+                0 -> {
+                    body(col, tr("board_signin_body"), SECONDARY, 15.5f)
+                    val emailField = textField(col, tr("email_hint"),
+                        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+                    val error = errorLabel(col)
+                    button(col, tr("email_code_btn"), filled = true) { btn ->
+                        val email = emailField.text.toString().trim()
+                        if (email.isEmpty()) {
+                            error.text = tr("err_email")
+                            return@button
+                        }
+                        busyButton(btn, {
+                            parse(OrienBridge.nativeBoardEmailStart(dir(), email))
+                        }) { result ->
+                            if (result.optBoolean("ok")) {
+                                signInEmail = email
+                                signInStep = 1
+                                showNetworkSignIn()
+                            } else {
+                                error.text = result.optString("error", tr("code_sent_failed"))
+                            }
+                        }
+                    }
+                }
+                1 -> {
+                    body(col, trf("code_emailed", signInEmail), SECONDARY, 15.5f)
+                    val codeField = textField(col, tr("signin_code_hint"),
+                        InputType.TYPE_CLASS_NUMBER)
+                    val error = errorLabel(col)
+                    button(col, tr("sign_in"), filled = true) { btn ->
+                        val code = codeField.text.toString().trim()
+                        if (code.isEmpty()) {
+                            error.text = tr("err_code")
+                            return@button
+                        }
+                        busyButton(btn, {
+                            parse(OrienBridge.nativeBoardEmailFinish(dir(), signInEmail ?: "", code, ""))
+                        }) { result ->
+                            when {
+                                result.optBoolean("ok") && result.optBoolean("needs_name") -> {
+                                    signInStep = 2
+                                    showNetworkSignIn()
+                                }
+                                result.optBoolean("ok") -> finishNetworkSignIn()
+                                else -> error.text = result.optString("error", tr("code_wrong"))
+                            }
+                        }
+                    }
+                    button(col, tr("different_email"), filled = false) {
+                        signInStep = 0
+                        showNetworkSignIn()
+                    }
+                }
+                else -> {
+                    body(col, tr("no_account_body"), SECONDARY, 15.5f)
+                    val nameField = textField(col, tr("board_name_hint"),
+                        InputType.TYPE_CLASS_TEXT)
+                    val error = errorLabel(col)
+                    button(col, tr("create_account_btn"), filled = true) { btn ->
+                        val name = nameField.text.toString().trim()
+                        if (name.isEmpty()) {
+                            error.text = tr("err_name")
+                            return@button
+                        }
+                        busyButton(btn, {
+                            parse(OrienBridge.nativeBoardEmailFinish(dir(), signInEmail ?: "", "", name))
+                        }) { result ->
+                            if (result.optBoolean("ok")) finishNetworkSignIn()
+                            else error.text = result.optString("error", tr("account_failed"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun finishNetworkSignIn() {
+        boardSignedIn = true
+        signInStep = 0
+        if (signInReturnScreen == Screen.REFERRALS) showReferrals() else showNetworkAccount()
+    }
+
+    /** Edit the profile: username, bio, socials, who can message,
+     * picture and banner — the fields the desktop edits. */
+    private fun showNetworkEdit() {
+        val me = networkMe
+        if (me == null) { showNetworkAccount(); return }
+        show(Screen.NETWORK_EDIT, secure = false) { col ->
+            title(col, tr("net_edit_title"))
+            val picture = me.optString("picture")
+            val banner = me.optString("banner")
+            if (banner.isNotEmpty()) {
+                val img = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(110))
+                        .apply { bottomMargin = dp(10) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                col.addView(img)
+                loadNetworkImage(banner, img)
+            }
+            if (picture.isNotEmpty()) {
+                val img = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+                        .apply { bottomMargin = dp(10) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                col.addView(img)
+                loadNetworkImage(picture, img)
+            }
+            buttonRow(col,
+                styledButton(tr("net_change_picture"), filled = false) { pickProfileImage(false) },
+                styledButton(tr("net_change_banner"), filled = false) { pickProfileImage(true) })
+            if (banner.isNotEmpty()) {
+                button(col, tr("net_remove_banner"), filled = false) { btn ->
+                    busyButton(btn, { parse(OrienBridge.nativeNetworkRemoveBanner(dir())) }) { result ->
+                        if (result.optBoolean("ok")) {
+                            networkImageCache.clear()
+                            backgroundBounded({ parse(OrienBridge.nativeNetworkMe(dir())) }) { fresh ->
+                                if (fresh?.optBoolean("ok") == true) networkMe = fresh
+                                showNetworkEdit()
+                            }
+                        } else toast(result.optString("error", tr("net_unreachable")))
+                    }
+                }
+            }
+            body(col, tr("net_username"), PRIMARY, 15.5f, bold = true)
+            val nameField = textField(col, tr("net_username_hint"), InputType.TYPE_CLASS_TEXT)
+            nameField.setText(me.optString("name"))
+            body(col, tr("net_username_hint"), MUTED, 14f)
+            body(col, tr("net_bio"), PRIMARY, 15.5f, bold = true)
+            val bioField = textField(col, tr("net_bio"), InputType.TYPE_CLASS_TEXT)
+            bioField.setText(me.optString("bio"))
+            body(col, tr("net_socials"), PRIMARY, 15.5f, bold = true)
+            body(col, tr("net_socials_note"), MUTED, 14.5f)
+            val contact = me.optJSONObject("contact")
+            val telegramField = textField(col, "Telegram", InputType.TYPE_CLASS_TEXT)
+            telegramField.setText(contact?.optString("telegram") ?: "")
+            val xField = textField(col, "X", InputType.TYPE_CLASS_TEXT)
+            xField.setText(contact?.optString("x") ?: "")
+            val discordField = textField(col, "Discord", InputType.TYPE_CLASS_TEXT)
+            discordField.setText(contact?.optString("discord") ?: "")
+            body(col, tr("net_messages_from"), PRIMARY, 15.5f, bold = true)
+            var dmChoice = Network.messagesFrom(me.optString("messages_from"))
+            val dmButtons = mutableMapOf<String, Button>()
+            fun paintDm() {
+                for ((value, btn) in dmButtons) {
+                    btn.text = (if (value == dmChoice) "● " else "○ ") + tr(when (value) {
+                        "talked" -> "net_dm_talked"
+                        "nobody" -> "net_dm_nobody"
+                        else -> "net_dm_everyone"
+                    })
+                }
+            }
+            val dmRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(14) }
+            }
+            col.addView(dmRow)
+            for (value in listOf("everyone", "talked", "nobody")) {
+                val btn = styledButton("", filled = false) { dmChoice = value; paintDm() }
+                btn.textSize = 15f
+                btn.minHeight = dp(52)
+                btn.layoutParams = LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginEnd = dp(6) }
+                dmRow.addView(btn)
+                dmButtons[value] = btn
+            }
+            paintDm()
+            val error = errorLabel(col)
+            button(col, tr("net_save_profile"), filled = true) { btn ->
+                val name = nameField.text.toString().trim()
+                if (!Network.validUsername(name)) {
+                    error.text = tr("net_username_bad")
+                    return@button
+                }
+                busyButton(btn, {
+                    parse(OrienBridge.nativeNetworkSaveProfile(
+                        dir(), name, bioField.text.toString().trim(),
+                        telegramField.text.toString().trim().removePrefix("@"),
+                        xField.text.toString().trim().removePrefix("@"),
+                        discordField.text.toString().trim(), dmChoice))
+                }) { result ->
+                    if (result.optBoolean("ok")) {
+                        toast(tr("net_profile_saved"))
+                        backgroundBounded({ parse(OrienBridge.nativeNetworkMe(dir())) }) { fresh ->
+                            if (fresh?.optBoolean("ok") == true) {
+                                networkMe = fresh
+                                networkAccountId = fresh.optLong("id", networkAccountId)
+                            }
+                            showNetworkAccount()
+                        }
+                    } else {
+                        error.text = result.optString("error", tr("net_unreachable"))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Launch the system picture pick for the profile picture or
+     * banner; onActivityResult does the upload. */
+    private fun pickProfileImage(banner: Boolean) {
+        pendingProfileImageBanner = banner
+        expectingInternalReturn = true
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try {
+            startActivityForResult(intent, REQ_PROFILE_IMAGE)
+        } catch (_: Exception) {
+            expectingInternalReturn = false
+            toast(tr("net_unreachable"))
+        }
+    }
+
     /** Board sign-in: email → emailed code → (a name, the first
      * time). The session lives in the bridge's board store. */
     private fun showBoardSignIn() {
@@ -7275,6 +8526,10 @@ class MainActivity : Activity() {
             // §34: the address book's row returns under the PIN
             // row — its §20 place in this list — with the book.
             button(col, tr("address_book")) { bookPicker = false; showAddressBook() }
+            // Orien Network (§35): the account and referrals —
+            // Settings is their desktop home too.
+            button(col, tr("net_title")) { showNetworkAccount() }
+            button(col, tr("ref_title")) { showReferrals() }
             val about = card(col)
             body(about, trf("wallet_version", versionText()), PRIMARY, 16f)
             val activeEntry = walletEntries.firstOrNull { it.id == activeWalletId }

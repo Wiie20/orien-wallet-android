@@ -3453,3 +3453,173 @@ set in every table, placeholders matching English.
   device rendering, the explorer's live reads on the
   phone's network, and the restored book's flows are
   proven here only to the harness + build level.
+
+## §35 — v0.8.0 (versionCode 23): desktop parity PHASE 2 — the Orien Network account, wallet linking, referrals, and members in the address book (owner's order 1 Dec 2026 08:24 WIB: "Lanjutin")
+
+Phase 2 of the §34 parity program, in the owner's build
+order: the Orien Network account + referrals. The scope
+rulings stand exactly as §34 recorded them — every desktop
+feature except mining (never installed; referrals here only
+READ the state the server reports, and the claim texts say,
+as the desktop's own phone texts do, that mining happens in
+Orien Wallet on a computer) and the password seal +
+biometrics (skipped permanently; the §17 no-lock storage and
+the §33 PIN are untouched by this release). Marketplace,
+Jupiter, orders, community/chat, Theme Store, pairing,
+background/auto-approval and BTC swaps remain later phases.
+
+RELEASE HOLD (owner, 1 Dec 08:29 WIB: "Jangan update ke
+github sebelum fase 2 kepasang"): this build is verified and
+committed to the local staging tree but NOT pushed and NOT
+released on GitHub. It ships together with the new desktop-
+style Home menu (owner, 08:27 WIB) in ONE later release.
+
+### 1. The Network account
+
+One session serves everything: the board cookie the swap
+board already keeps in the bridge's board.json IS the
+Network session, as on desktop. Settings gains two rows —
+"Orien Network" and "Referrals". The account screen shows
+the profile (picture, name, email, bio, Telegram/X/Discord,
+who-can-message-you, the paid wallet Market buyers pay),
+Edit profile (username under the desktop's 3–20
+letters/numbers/_ rule, bio, socials, the messages_from
+choice as three big toggle buttons, picture/banner picked
+through the system picker and uploaded as raw bytes under
+the board's 10 MB cap, banner removal), the blocked list
+with unblock, sign out (best-effort POST /signout, then the
+local session clears — the desktop's order), and account
+deletion (type the account name; the bridge sends it as the
+board's confirm and signs out after). Sign-in is the board's
+email → code → name flow on a dedicated screen whose Back
+routes to the account, returning to Referrals when that
+screen asked.
+
+Phone comfort (owner, 1 Dec 08:32 WIB: "Bikin ui nya nyaman
+di hp"): every action on the new screens is a full-width
+button through the app's styledButton (≥48dp high and wide),
+cards pad 18/16dp, section titles 17sp, body text 15.5sp+,
+the messages_from and referral tab choices are 52dp segmented
+buttons marked ●/○, and destructive actions (unlink, remove
+contact, block, delete) arm on first tap and fire on second.
+
+### 2. Wallet linking — the one place this phase moves money
+
+The desktop's profile_link.rs, ported into the bridge
+(swaps.rs §35 section): POST /me/wallet/verify returns the
+proof {address, to, orn}; the payment invariant is the
+desktop's — amount > 0, amount < 0.001 ORN, amount + fee <
+0.001 ORN, recipient ≠ own address — with the sequence
+reserved in the same attempt-file protocol
+(profile-link-{account}-{orn}.attempt, fingerprint
+"{base} {to} {orn}"), a certificate check when the sequence
+was already consumed, the receipt file on finality, and an
+error (never a receipt) on a pending or blocked outcome.
+After the payment verifies, the Solana-devnet half finishes
+exactly as the desktop: challenge → sign with the wallet's
+OWN derived devnet key (orien-net's solana_devnet_secret,
+via orien-swap's profile::sign — not the app's separate
+BIP39 Solana account) → confirm; the bridge polls the proof
+state up to 36×5 s like the desktop, with the wallet lock
+released during the wait.
+
+The UI safety shape is the point: the quote call
+(nativeNetworkVerifyQuote) can only ASK — it sends nothing.
+The confirm screen is reachable only with a fresh quote in
+hand; it shows the exact destination, amount, fee and total
+(under 0.001 ORN, fee included), the desktop's public-
+profile warning ("Your ORN and Solana addresses and
+balances will be public on your profile"), and the
+desktop's short-balance check, which disables the confirm
+button when the wallet doesn't hold the total. The confirm
+button is the ONLY caller of nativeNetworkLinkConfirm in
+the app, and the bridge re-reads the fresh proof and
+refuses ("Review the updated link request.") unless it
+still matches the approved quote exactly. No other code
+path in this phase can send.
+
+Wallet rows also carry the desktop's state words (Linked /
+ORN linked / Not linked yet), Make paid wallet
+(POST /me/wallet {address, app:true}) and Unlink
+(POST /me/wallet/remove, which also clears the link attempt
+files). Link actions appear only on the loaded wallet's row:
+signing a proof needs its keys in hand, and the bridge
+enforces the same rule.
+
+### 3. Referrals
+
+The desktop's two tabs and its rules verbatim — 7 ORN each
+side, at most 5 friends, the friend applies the code within
+12 hours of creating their account, and earns mining
+rewards in 10 separate hours. The invite tab shows the
+program states (not opened / all reserved / limit reached /
+link-a-wallet-for-your-code), the own code (12 hex chars)
+with Copy code and Copy invite link, and the stats row
+(Qualified completed/limit, In progress = invited −
+completed while open, ORN paid as the server reports it).
+The code tab shows the claim's progress bar (hours /
+hours_required), every claim state in the desktop's words —
+including the phone wording that mining happens on a
+computer — or the code entry form (validated locally as
+[A-F0-9]{12} before the bridge is asked), or the
+window-closed card when the 12 hours have passed. The 404
+special case is the desktop's: GET /me/referrals 404 reads
+as {active:false, open:false}. There is NO mining anywhere
+in this surface.
+
+### 4. Members in the address book
+
+The §34 book gains the desktop's Member model (contacts.rs):
+{members: id + name + updated} in members.json, newest-wins,
+sorted by id, names trimmed to 40 characters, id ≤ 0
+refused — a pure Network.kt beside Contacts.kt, pinned by
+the harness. Viewing a member's profile saves them (the
+desktop's rule); removing one writes the member:{id}
+tombstone in contacts-deleted.json, and saving them again
+clears it. The book groups a saved address under its member
+via POST /wallets/lookup, and a member card's subtitle is
+the desktop's ("N linked wallets" / "No linked wallets yet"
+/ "Not available"). A member's profile — reached from the
+book (MEMBER_DETAIL) or from the account screen's name
+search (NETWORK_PROFILE) — lists every verified wallet
+(ORN address, Solana devnet under it) with a Send button
+each: people are paid from Send, found by name, as the
+desktop puts it. There is NO profile-tip endpoint on
+desktop and none is invented here (tips live on community
+posts, a later phase). Block and report are the desktop's
+(POST /accounts/{id}/block, POST /reports kind "account");
+blocked people are hidden from Contacts and Send by id and
+by name, including the "Name – note" suffixed forms.
+
+### 5. Verification
+
+- JVM harness: ALL CHECKS PASSED, with the new networkChecks
+  suite (member store + tombstones, referral code/state
+  rules, username rule, ORN decimal parsing, the link money
+  rule, the 118 §35 keys × 16 tables) and the nine new
+  screens' Back routing pinned in navChecks. Strings grow
+  118 keys per table (619 total), authored in all sixteen
+  languages with the referral numbers untranslated, as data.
+- Rust bridge: cargo check clean; the release build rebuilds
+  liborien_bridge.so from the same tree.
+- APK: v0.8.0 (versionCode 23), 6,609,903 bytes, SHA-256
+  37fa936ac1bcbd42e146e244ded497341b1e4967b3eab71bdbfaffc372496804, signed with the standing release keystore (same
+  signer as v0.7.0, so in-place update works); permissions
+  unchanged (INTERNET + CAMERA).
+- Secret scan (secret-scan-v080.py — the §21.4 pattern set,
+  extended to walk the staging tree as well as the APK):
+  0 hits on the APK. The staging walk reports the same 26
+  hits the v0.7.0 tree reports — every one pre-existing
+  public content (the published BIP39 test vector in
+  solana.rs's test fixtures, and the wallet addresses the
+  PROTOCOL history and the harness's test vectors have
+  documented since long before this phase, already public
+  in this repo). This phase adds zero new hits.
+- Staging: synced and committed locally as Wiie20; NOT
+  pushed, no GitHub release — the §35 hold above. The
+  UNOFFICIAL labelling is unchanged.
+- No device testing — the owner's phone is the real test, as
+  with every release. In particular the link payment itself
+  (a real, if tiny, ORN payment), the picture upload, and
+  the live referral states are proven here only to the
+  harness + build level.

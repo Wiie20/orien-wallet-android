@@ -12,6 +12,7 @@ import id.wiie.orienwallet.Currencies
 import id.wiie.orienwallet.Currency
 import id.wiie.orienwallet.FeeMath
 import id.wiie.orienwallet.NavGraph
+import id.wiie.orienwallet.Network
 import id.wiie.orienwallet.PinLock
 import id.wiie.orienwallet.PullPhase
 import id.wiie.orienwallet.PullTracker
@@ -65,6 +66,10 @@ import java.math.BigInteger
  * ChartMath (the ORN/SOL chart's point extraction, change and
  * scaling) and Explorer (the network screen's figure formats
  * and search routing), and the four new screens' Back routing.
+ * §35 (v0.8.0) adds Network (the saved-member store and its
+ * tombstones, the referral code/state rules, the profile
+ * helpers and the link's money rule, plus the 118 new keys in
+ * all sixteen tables) and the nine Network screens' routing.
  */
 fun main() {
     feeChecks()
@@ -86,6 +91,7 @@ fun main() {
     contactsChecks()
     chartChecks()
     explorerChecks()
+    networkChecks()
     println("ALL CHECKS PASSED")
 }
 
@@ -217,6 +223,19 @@ private fun navChecks() {
     check(parent(Screen.ADDRESS_EDIT) == Screen.ADDRESS_BOOK, "Address edit (§34) -> Address book")
     check(parent(Screen.EXPLORER) == Screen.HOME, "Explorer (§34) -> Home")
     check(parent(Screen.EXPLORER_DETAIL) == Screen.EXPLORER, "Explorer detail (§34) -> Explorer")
+
+    // Orien Network (§35, v0.8.0): the account and referrals
+    // hang off Settings, the account's screens off the account,
+    // and the member detail off the address book.
+    check(parent(Screen.NETWORK_ACCOUNT) == Screen.SETTINGS, "Network account (§35) -> Settings")
+    check(parent(Screen.REFERRALS) == Screen.SETTINGS, "Referrals (§35) -> Settings")
+    check(parent(Screen.NETWORK_SIGNIN) == Screen.NETWORK_ACCOUNT, "Network sign-in (§35) -> Account")
+    check(parent(Screen.NETWORK_EDIT) == Screen.NETWORK_ACCOUNT, "Profile edit (§35) -> Account")
+    check(parent(Screen.NETWORK_LINK_CONFIRM) == Screen.NETWORK_ACCOUNT, "Link confirm (§35) -> Account")
+    check(parent(Screen.NETWORK_PROFILE) == Screen.NETWORK_ACCOUNT, "Member profile (§35) -> Account")
+    check(parent(Screen.NETWORK_BLOCKED) == Screen.NETWORK_ACCOUNT, "Blocked list (§35) -> Account")
+    check(parent(Screen.NETWORK_DELETE) == Screen.NETWORK_ACCOUNT, "Account delete (§35) -> Account")
+    check(parent(Screen.MEMBER_DETAIL) == Screen.ADDRESS_BOOK, "Member detail (§35) -> Address book")
 
     // Every chain terminates at a root within a few steps, in
     // both flag combinations — Back can never loop.
@@ -1424,4 +1443,159 @@ private fun explorerChecks() {
     check(Explorer.searchTarget("satoshi") == "address/satoshi", "a name is handed to the explorer to resolve")
 
     println("Explorer checks PASSED (hashrate/share/count formats + search routing)")
+}
+
+private fun networkChecks() {
+    // ---- The saved-member store (desktop contacts.rs rules) --
+    var members = Network.parseMembers(null)
+    check(members.isEmpty(), "no file is an empty member store")
+    check(Network.parseMembers("not json").isEmpty(), "a damaged file is an empty store")
+    check(Network.parseMembers("""[{"id":0,"name":"Zero"}]""").isEmpty(),
+        "id 0 is not a member")
+    members = Network.saveMember(members, 7, "  Maya  ", 100)
+        ?: throw AssertionError("CHECK FAILED: saving a member must succeed")
+    check(members == listOf(Network.Member(7, "Maya", 100)), "save trims the name")
+    members = Network.saveMember(members, 3, "Bo", 50)!!
+    check(members.map { it.id } == listOf(3L, 7L), "the store stays sorted by id")
+    // Newest wins: an older stamp does not overwrite a name.
+    members = Network.saveMember(members, 7, "Maya Old", 90)!!
+    check(members.first { it.id == 7L }.name == "Maya", "an older stamp loses")
+    members = Network.saveMember(members, 7, "Maya New", 110)!!
+    check(members.first { it.id == 7L }.name == "Maya New", "a newer stamp wins")
+    // The 40-character cap and the bad-id refusal.
+    val longName = "x".repeat(50)
+    val capped = Network.saveMember(members, 9, longName, 10)!!
+    check(capped.first { it.id == 9L }.name.length == 40, "member names cap at 40 characters")
+    check(Network.saveMember(members, 0, "Zero", 1) == null, "id 0 is refused")
+    check(Network.saveMember(members, -4, "Neg", 1) == null, "a negative id is refused")
+    // Round trip, escapes included.
+    val tricky = Network.saveMember(members, 11, "A \"quoted\" \\ name\nline", 5)!!
+    val roundTrip = Network.parseMembers(Network.serializeMembers(tricky))
+    check(roundTrip == tricky.sortedBy { it.id }, "the member store round-trips: $roundTrip")
+    check(Network.deleteMember(tricky, 11).none { it.id == 11L }, "delete removes the member")
+
+    // ---- Tombstones ------------------------------------------
+    var tombs = Network.parseTombstones(null)
+    check(tombs.isEmpty(), "no file is no tombstones")
+    tombs = Network.withTombstone(tombs, 7, 123)
+    check(tombs[Network.memberKey(7)] == 123L, "removing a member tombstones them")
+    val tombsRt = Network.parseTombstones(Network.serializeTombstones(tombs))
+    check(tombsRt == tombs, "tombstones round-trip")
+    tombs = Network.withoutTombstone(tombs, 7)
+    check(tombs.isEmpty(), "saving a member again clears the tombstone")
+
+    // ---- Referral rules (the desktop's numbers) --------------
+    check(Network.referralCode("ab12cd34ef56") == "AB12CD34EF56", "a lowercase code cleans up")
+    check(Network.referralCode(" AB12CD34EF56 ") == "AB12CD34EF56", "a padded code cleans up")
+    check(Network.referralCode("AB12CD34EF5") == null, "11 characters is not a code")
+    check(Network.referralCode("AB12CD34EF567") == null, "13 characters is not a code")
+    check(Network.referralCode("GH12CD34EF56") == null, "G is not a code letter")
+    check(Network.inProgress(4, 1, open = true) == 3L, "in progress = invited - completed")
+    check(Network.inProgress(1, 4, open = true) == 0L, "in progress never goes negative")
+    check(Network.inProgress(4, 1, open = false) == 0L, "a closed program shows no in-progress")
+    check(Network.inviteStatus(active = false, open = false, canInvite = false,
+        completed = 0, inviteLimit = 5) == "not_opened", "an unopened program says so")
+    check(Network.inviteStatus(active = true, open = false, canInvite = false,
+        completed = 0, inviteLimit = 5) == "reserved", "a full program says reserved")
+    check(Network.inviteStatus(active = true, open = true, canInvite = true,
+        completed = 5, inviteLimit = 5) == "limit", "five friends is the limit")
+    check(Network.inviteStatus(active = true, open = true, canInvite = false,
+        completed = 0, inviteLimit = 5) == "link_for_code", "no linked wallet, no code")
+    check(Network.inviteStatus(active = true, open = true, canInvite = true,
+        completed = 2, inviteLimit = 5) == "", "an invitable account has no status line")
+    check(Network.claimState(null, verified = false, hours = 0, required = 10) == "none",
+        "no claim is no state")
+    check(Network.claimState("pending", verified = false, hours = 0, required = 10) == "link_wallet",
+        "an unverified claim waits for a wallet link")
+    check(Network.claimState("pending", verified = true, hours = 3, required = 10) == "mine",
+        "a verified claim counts mining hours")
+    check(Network.claimState("pending", verified = true, hours = 10, required = 10) == "reserve_pending",
+        "hours met waits for the reservation")
+    check(Network.claimState("qualified", verified = true, hours = 10, required = 10) == "qualified",
+        "qualified waits for payout")
+    check(Network.claimState("paid", verified = true, hours = 10, required = 10) == "paid", "paid is paid")
+    check(Network.claimState("closed", verified = false, hours = 0, required = 10) == "closed",
+        "closed is closed")
+
+    // ---- Profile helpers --------------------------------------
+    check(Network.validUsername("abc"), "3 letters is a username")
+    check(Network.validUsername("a_b_9"), "underscores and digits are fine")
+    check(!Network.validUsername("ab"), "2 letters is too short")
+    check(!Network.validUsername("a".repeat(21)), "21 letters is too long")
+    check(!Network.validUsername("has space"), "spaces are not allowed")
+    check(!Network.validUsername("dash-name"), "dashes are not allowed")
+    check(Network.messagesFrom("talked") == "talked", "talked survives")
+    check(Network.messagesFrom("nobody") == "nobody", "nobody survives")
+    check(Network.messagesFrom("everyone") == "everyone", "everyone survives")
+    check(Network.messagesFrom("junk") == "everyone", "an unknown choice reads as everyone")
+    check(Network.messagesFrom(null) == "everyone", "a missing choice reads as everyone")
+    check(Network.isBlockedName("Maya", listOf("maya")), "a blocked name matches case-insensitively")
+    check(Network.isBlockedName("Maya – Savings", listOf("Maya")), "a noted blocked name matches")
+    check(Network.isBlockedName("Maya - work", listOf("Maya")), "a hyphen-noted blocked name matches")
+    check(!Network.isBlockedName("Mayan", listOf("Maya")), "a longer name is not the blocked person")
+    check(!Network.isBlockedName("Maya", emptyList()), "nobody blocked, nobody hidden")
+    check(Network.memberSubtitle(null, gone = false) == "unknown", "unfetched member is unknown")
+    check(Network.memberSubtitle(null, gone = true) == "gone", "a gone profile says gone")
+    check(Network.memberSubtitle(0, gone = false) == "none", "zero wallets is none")
+    check(Network.memberSubtitle(1, gone = false) == "one", "one wallet is one")
+    check(Network.memberSubtitle(3, gone = false) == "many", "three wallets is many")
+
+    // ---- The link's money rule --------------------------------
+    check(Network.parseOrnUnits("0.0004") == BigInteger("400000"), "0.0004 ORN is 400000 units")
+    check(Network.parseOrnUnits("0.001") == BigInteger("1000000"), "0.001 ORN is a million units")
+    check(Network.parseOrnUnits("1") == BigInteger("1000000000"), "1 ORN in units")
+    check(Network.parseOrnUnits("0.000000001") == BigInteger.ONE, "one billionth parses")
+    check(Network.parseOrnUnits("0.0000000001") == null, "ten decimal places is not an amount")
+    check(Network.parseOrnUnits("abc") == null, "letters are not an amount")
+    check(Network.parseOrnUnits("-0.5") == null, "a negative amount is refused")
+    check(Network.parseOrnUnits("") == null, "an empty amount is refused")
+    check(Network.linkTotalOk(BigInteger("400000"), BigInteger("1000")),
+        "a small proof plus its fee is under the cap")
+    check(!Network.linkTotalOk(BigInteger("999999"), BigInteger("1000")),
+        "amount + fee reaching 0.001 ORN breaks the rule")
+    check(!Network.linkTotalOk(BigInteger.ZERO, BigInteger("1000")),
+        "a zero payment is not a payment")
+
+    // ---- The §35 keys exist in all sixteen tables -------------
+    val netKeys = listOf(
+        "net_title", "net_signin_body", "net_unreachable", "net_retry", "net_email_line",
+        "net_messages_from", "net_dm_everyone", "net_dm_talked", "net_dm_nobody",
+        "net_paid_line", "net_paid_badge", "net_edit_profile", "net_edit_title",
+        "net_username", "net_username_hint", "net_username_bad", "net_bio", "net_socials",
+        "net_socials_note", "net_save_profile", "net_profile_saved", "net_change_picture",
+        "net_change_banner", "net_remove_banner", "net_picture_too_big", "net_wallets_title",
+        "net_wallets_body", "net_active_wallet", "net_wallet_label", "net_status_linked",
+        "net_status_orn_linked", "net_status_not_linked", "net_link_wallet",
+        "net_finish_linking", "net_link_done", "net_set_paid", "net_unlink", "net_unlink_arm",
+        "net_link_title", "net_link_public", "net_link_to_line", "net_link_amount_line",
+        "net_link_fee_line", "net_link_total_line", "net_link_no_payment", "net_link_send_btn",
+        "net_link_finish_btn", "net_link_short", "net_sign_out", "net_delete_account",
+        "net_delete_title", "net_delete_body", "net_delete_name_hint", "net_delete_go",
+        "net_deleted", "net_blocked_title", "net_blocked_body", "net_blocked_empty",
+        "net_blocked_done", "net_unblock", "net_search_title", "net_search_hint",
+        "net_search_empty", "net_member_title", "net_member_view", "net_member_sub",
+        "net_profile_unavailable", "net_no_wallets", "net_linked_one", "net_linked_many",
+        "net_send_orn", "net_remove_contact", "net_remove_contact_arm", "net_removed",
+        "net_block", "net_block_arm", "net_report", "net_report_hint", "net_report_send",
+        "net_report_done",
+        "ref_title", "ref_signin", "ref_not_opened", "ref_reserved", "ref_invite_tab",
+        "ref_code_tab", "ref_invite_heading", "ref_link_first", "ref_your_code",
+        "ref_copy_link", "ref_qualified", "ref_in_progress", "ref_orn_paid", "ref_limit",
+        "ref_step_share", "ref_step_apply", "ref_step_mine", "ref_step_earn",
+        "ref_code_heading", "ref_progress_heading", "ref_code_hint", "ref_apply",
+        "ref_window_closed_title", "ref_window_closed_body", "ref_hours_line",
+        "ref_claim_paid", "ref_claim_qualified", "ref_claim_closed", "ref_claim_link",
+        "ref_claim_mine_phone", "ref_claim_mine_wallet", "ref_claim_pending_reserve",
+        "ref_step_signin", "ref_step_enter", "ref_step_link", "ref_step_rewards",
+        "ref_step_each", "ref_code_bad"
+    )
+    check(netKeys.size == 118, "the §35 key list is complete in the check itself")
+    for (lang in Lang.values()) {
+        val table = Strings.tableOf(lang)
+        for (key in netKeys) {
+            check(table[key]?.isNotEmpty() == true, "§35 key $key missing in $lang")
+        }
+    }
+
+    println("Network checks PASSED (member store + tombstones + referral rules + profile helpers + link money rule + 118 keys x16)")
 }

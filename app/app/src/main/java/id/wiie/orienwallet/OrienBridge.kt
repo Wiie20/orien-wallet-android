@@ -170,6 +170,98 @@ object OrienBridge {
     external fun nativeBoardMine(dir: String): String
 
     // ---------------------------------------------------------------
+    // Orien Network accounts (§35, v0.8.0 — desktop-parity phase 2):
+    // the signed-in account's profile, its proven wallets, referrals,
+    // member profiles, blocks and reports. The session is the board
+    // session above (same cookie store in the bridge). Amounts and
+    // rules are the desktop wallet's: a wallet link costs the
+    // board's own proof amount — under 0.001 ORN including its fee —
+    // and nativeNetworkLinkConfirm is the ONLY call here that can
+    // move coins: it pays only the exact quote (to + payment) that
+    // nativeNetworkVerifyQuote returned and the user approved on
+    // the confirm screen; the bridge re-reads the proof and refuses
+    // if it no longer matches. There is no mining anywhere in this
+    // surface: referrals only read the state the server reports.
+    // ---------------------------------------------------------------
+
+    /** The signed-in Network account: signed_in + the profile
+     * fields (id, name, picture, banner, bio, contact, wallet,
+     * wallet_verified, messages_from) + the saved email. */
+    external fun nativeNetworkMe(dir: String): String
+
+    /** Save the profile (name, bio, Telegram/X/Discord usernames);
+     * an empty messagesFrom leaves the stored choice untouched. */
+    external fun nativeNetworkSaveProfile(
+        dir: String, name: String, bio: String, telegram: String,
+        x: String, discord: String, messagesFrom: String
+    ): String
+
+    /** Take the profile's banner away. */
+    external fun nativeNetworkRemoveBanner(dir: String): String
+
+    /** Upload a picked picture's raw bytes as the profile picture
+     * (banner = false) or the banner (true). At most 10 MB. */
+    external fun nativeNetworkUploadImage(dir: String, bytes: ByteArray, banner: Boolean): String
+
+    /** A profile picture by name: {"base64": ..., "kind": ...},
+     * cached on disk in the wallet's dir after the first fetch. */
+    external fun nativeNetworkImage(dir: String, name: String): String
+
+    /** The account's wallets and where each stands: {"wallets":
+     * [{address, to, orn, verified, solana_devnet, name?}]}. */
+    external fun nativeNetworkWalletStates(dir: String): String
+
+    /** The link quote for this wallet: {to, payment (null when
+     * none is owed), linked}. Asks only — sends NOTHING. */
+    external fun nativeNetworkVerifyQuote(dir: String, account: Long, orn: String): String
+
+    /** Confirm a wallet link with the approved quote: pays the
+     * proof payment when one is owed (an empty payment finishes
+     * an already-paid link), then finishes the devnet link. */
+    external fun nativeNetworkLinkConfirm(
+        dir: String, account: Long, orn: String, to: String, payment: String
+    ): String
+
+    /** Make a verified wallet the one Market buyers pay. */
+    external fun nativeNetworkSetPaidWallet(dir: String, address: String): String
+
+    /** Take a wallet off the profile (and clear its link attempt). */
+    external fun nativeNetworkRemoveWallet(dir: String, account: Long, address: String): String
+
+    /** The referral program's state for this account. */
+    external fun nativeNetworkReferrals(dir: String): String
+
+    /** Apply a friend's referral code; replies with the fresh state. */
+    external fun nativeNetworkApplyReferral(dir: String, code: String): String
+
+    /** A member's public profile: {"profile": {account, wallets,
+     * blocked, ...}}. */
+    external fun nativeNetworkProfile(dir: String, id: Long): String
+
+    /** Profiles whose name matches the text: {"profiles": [...]}. */
+    external fun nativeNetworkSearch(dir: String, text: String): String
+
+    /** Profiles for wallet addresses (comma-joined in, the board's
+     * lookup object out, under "lookup"). */
+    external fun nativeNetworkLookup(dir: String, addresses: String): String
+
+    /** Block (true) or unblock (false) a member. */
+    external fun nativeNetworkBlock(dir: String, id: Long, block: Boolean): String
+
+    /** The people this account has blocked: {"blocked": [...]}. */
+    external fun nativeNetworkBlocked(dir: String): String
+
+    /** Report a member's account with a reason. */
+    external fun nativeNetworkReport(dir: String, id: Long, reason: String): String
+
+    /** Delete the signed-in account for good; confirm is the
+     * account's name, typed to be sure. Signs out after. */
+    external fun nativeNetworkDeleteAccount(dir: String, confirm: String): String
+
+    /** Sign this device out of the Network account. */
+    external fun nativeNetworkSignOut(dir: String): String
+
+    // ---------------------------------------------------------------
     // Built-in Solana account (§30, v0.6.0): one linked account per
     // wallet directory, with its OWN BIP39 phrase (24 words, real
     // checksum; SLIP-0010 m/44'/501'/0'/0') — a different scheme

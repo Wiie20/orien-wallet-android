@@ -74,6 +74,14 @@ package id.wiie.orienwallet
  * ADDRESS_EDIT to the book). EXPLORER joins as a Home child
  * and EXPLORER_DETAIL (an address or checkpoint page) as its
  * child. PIN and LOCK are untouched.
+ *
+ * v0.8.0 (§35): the Orien Network phase adds the account family —
+ * NETWORK_ACCOUNT (a Settings child, its desktop home),
+ * NETWORK_SIGNIN / NETWORK_EDIT / NETWORK_LINK_CONFIRM /
+ * NETWORK_PROFILE / NETWORK_BLOCKED / NETWORK_DELETE (the
+ * account's children), MEMBER_DETAIL (a member's profile reached
+ * from the address book — its child) and REFERRALS (a Settings
+ * child, as on desktop). PIN and LOCK are untouched again.
  */
 enum class Screen {
     FIRST_RUN, SHOW_PHRASE, CONFIRM_PHRASE, RESTORE, MIGRATION, DELETE_CONFIRM,
@@ -85,7 +93,10 @@ enum class Screen {
     SOLANA, SOLANA_PHRASE, SOLANA_CONFIRM, SOLANA_RESTORE, SOLANA_RECEIVE,
     SOLANA_SEND, SOLANA_SEND_CONFIRM, SOLANA_SEND_RESULT, SOLANA_VIEW_PHRASE,
     PIN, LOCK,
-    ADDRESS_BOOK, ADDRESS_EDIT, EXPLORER, EXPLORER_DETAIL
+    ADDRESS_BOOK, ADDRESS_EDIT, EXPLORER, EXPLORER_DETAIL,
+    NETWORK_ACCOUNT, NETWORK_SIGNIN, NETWORK_EDIT, NETWORK_LINK_CONFIRM,
+    NETWORK_PROFILE, MEMBER_DETAIL, NETWORK_BLOCKED, NETWORK_DELETE,
+    REFERRALS
 }
 
 object NavGraph {
@@ -142,6 +153,15 @@ object NavGraph {
             Screen.LANGUAGE -> Screen.SETTINGS
             // The PIN settings screen (§30, restored §33).
             Screen.PIN -> Screen.SETTINGS
+            // Orien Network (§35): the account hangs off Settings;
+            // its screens hang off the account; the member detail
+            // belongs to the address book; referrals to Settings.
+            Screen.NETWORK_ACCOUNT, Screen.REFERRALS -> Screen.SETTINGS
+            Screen.NETWORK_SIGNIN, Screen.NETWORK_EDIT,
+            Screen.NETWORK_LINK_CONFIRM, Screen.NETWORK_PROFILE,
+            Screen.NETWORK_BLOCKED, Screen.NETWORK_DELETE ->
+                Screen.NETWORK_ACCOUNT
+            Screen.MEMBER_DETAIL -> Screen.ADDRESS_BOOK
             // Swap flow.
             Screen.SWAP_DETAIL, Screen.SWAP_POST_SELL, Screen.SWAP_POST_BUY,
             Screen.SWAP_TAKE, Screen.SWAP_MANUAL_SELL, Screen.SWAP_MANUAL_BUY,

@@ -828,6 +828,12 @@ fn board_call(
     };
     let response = match answer {
         Ok(response) => response,
+        // §35: the desktop's referrals special case — a board
+        // that doesn't know the endpoint answers 404, and the
+        // program simply reads as not open yet.
+        Err(ureq::Error::Status(404, _)) if path == "/me/referrals" && method == "GET" => {
+            return Ok(json!({ "active": false, "open": false }));
+        }
         Err(ureq::Error::Status(401, _)) => {
             if saved.cookie.take().is_some() {
                 let _ = board_save(dir, &saved);
@@ -1476,7 +1482,7 @@ pub(crate) fn board_sync_with(
 // ---------------------------------------------------------------------------
 
 use crate::input;
-use jni::sys::jlong;
+use jni::sys::{jboolean, jlong};
 
 /// Run `body` with the loaded wallet and the pinned genesis.
 fn with_wallet<T>(
@@ -1995,6 +2001,1028 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeBoardMine(
         };
         match board_mine(&dir) {
             Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Orien Network accounts (§35, v0.8.0 — desktop-parity phase 2):
+// the signed-in account's own profile, its proven wallets (the
+// desktop's profile_link.rs payment proof, ported), referrals,
+// member profiles, blocks and reports. Everything goes through
+// board_call, so the session cookie, its renewal and the
+// "signin:" error convention are the board's own. There is NO
+// mining anywhere here: referrals only read the state the
+// server reports (the desktop shows mining controls on this
+// screen; a phone never mines — the claim line says so, as the
+// desktop's own phone view does).
+// ---------------------------------------------------------------------------
+
+/// The signed-in account as the Network screens show it: the
+/// desktop board::me account fields, plus the saved email.
+pub fn network_me_account(dir: &Path) -> Result<Value, String> {
+    if board_load(dir).cookie.is_none() {
+        return Ok(json!({ "signed_in": false }));
+    }
+    match board_call(dir, "GET", "/me", None) {
+        Ok(me) => {
+            let account = &me["account"];
+            Ok(json!({
+                "signed_in": true,
+                "id": account["id"],
+                "name": account["name"],
+                "picture": account["picture"],
+                "banner": account["banner"],
+                "bio": account["bio"],
+                "contact": account["contact"],
+                "wallet": account["wallet"],
+                "wallet_verified": account["wallet_verified"],
+                "messages_from": if account["messages_from"].is_null() {
+                    me["messages_from"].clone()
+                } else {
+                    account["messages_from"].clone()
+                },
+                "unread": me["unread"],
+                "notices": me["notices"],
+                "email": board_load(dir).email,
+            }))
+        }
+        Err(BoardFail::SignIn) => Ok(json!({ "signed_in": false })),
+        Err(fail) => Err(board_err(fail)),
+    }
+}
+
+/// The desktop's check_account: the signed-in profile must
+/// still be the one the screen was opened for.
+fn network_check_account(dir: &Path, account: i64) -> Result<(), String> {
+    let me = network_me_account(dir)?;
+    if me["signed_in"].as_bool() != Some(true) || me["id"].as_i64() != Some(account) {
+        return Err("The signed-in profile changed. Open the wallet card again.".into());
+    }
+    Ok(())
+}
+
+/// Saves the signed-in account's name, bio and public
+/// usernames (the desktop's save_profile, field for field).
+pub fn network_save_profile(
+    dir: &Path,
+    name: &str,
+    bio: &str,
+    telegram: &str,
+    x: &str,
+    discord: &str,
+    messages_from: Option<&str>,
+) -> Result<(), String> {
+    let mut profile = json!({
+        "name": name.trim(),
+        "bio": bio.trim(),
+        "contact": { "telegram": telegram.trim(), "x": x.trim(), "discord": discord.trim() },
+    });
+    // Who can start a conversation: "everyone", "talked" or "nobody".
+    if let Some(from) = messages_from.filter(|f| ["everyone", "talked", "nobody"].contains(f)) {
+        profile["messages_from"] = json!(from);
+    }
+    board_call(dir, "PUT", "/me", Some(profile)).map_err(board_err)?;
+    Ok(())
+}
+
+/// Takes the profile's banner away (the desktop's remove_banner).
+pub fn network_remove_banner(dir: &Path) -> Result<(), String> {
+    board_call(dir, "DELETE", "/me/banner", None).map_err(board_err)?;
+    Ok(())
+}
+
+/// Sends a new profile picture or banner: the raw bytes, as
+/// the desktop's set_picture sends them (the server makes the
+/// picture square and checks it). At most 10 MB, as there.
+pub fn network_upload_image(dir: &Path, bytes: &[u8], banner: bool) -> Result<(), String> {
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err("That picture is too big. Pick one under 10 MB.".into());
+    }
+    let mut saved = board_load(dir);
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(30))
+        .user_agent("orien-wallet")
+        .build();
+    let mut request = agent.post(&format!(
+        "{BOARD_BASE}/api/market/me/{}",
+        if banner { "banner" } else { "picture" }
+    ));
+    if let Some(cookie) = &saved.cookie {
+        request = request.set("Cookie", &format!("{BOARD_COOKIE}={cookie}"));
+    }
+    let response = match request.send_bytes(bytes) {
+        Ok(response) => response,
+        Err(ureq::Error::Status(401, _)) => {
+            return Err("signin: sign in to the swap board".into())
+        }
+        Err(ureq::Error::Status(_, response)) => {
+            let said = response
+                .into_json::<Value>()
+                .ok()
+                .and_then(|v| v["error"].as_str().map(capital));
+            return Err(said.unwrap_or_else(|| "That picture couldn't be used.".into()));
+        }
+        Err(_) => {
+            return Err("Orien Network can't be reached. Check your internet connection.".into())
+        }
+    };
+    // Keep a renewed session cookie, exactly as board_call does.
+    let renewed = response.all("set-cookie").into_iter().find_map(|header| {
+        let (pair, _) = header.split_once(';').unwrap_or((header, ""));
+        let (name, value) = pair.trim().split_once('=')?;
+        (name == BOARD_COOKIE).then(|| value.to_string())
+    });
+    if let Some(value) = renewed {
+        saved.cookie = (!value.is_empty()).then_some(value);
+        board_save(dir, &saved)?;
+    }
+    Ok(())
+}
+
+/// A profile picture by name, base64 for the UI, kept on disk
+/// after the first fetch (the desktop's image(): picture names
+/// are new for every new picture, so a kept one never goes
+/// stale). Names are validated exactly as there.
+pub fn network_image(dir: &Path, name: &str) -> Result<Value, String> {
+    use base64ct::{Base64, Encoding};
+    if name.is_empty()
+        || name.len() > 100
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+        || name.starts_with('.')
+    {
+        return Err("that is not a picture name".into());
+    }
+    let kept = dir.join("pictures");
+    let file = kept.join(name);
+    let bytes = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let agent = ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(15))
+                .user_agent("orien-wallet")
+                .build();
+            let response = agent
+                .get(&format!("{BOARD_BASE}/api/market/images/{name}"))
+                .call()
+                .map_err(|_| "the picture could not be fetched".to_string())?;
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(response.into_reader(), 5 * 1024 * 1024),
+                &mut bytes,
+            )
+            .map_err(|e| e.to_string())?;
+            let _ = std::fs::create_dir_all(&kept);
+            let _ = std::fs::write(&file, &bytes);
+            bytes
+        }
+    };
+    let kind = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.starts_with(b"RIFF") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    };
+    Ok(json!({ "base64": Base64::encode_string(&bytes), "kind": kind }))
+}
+
+/// The account's wallets and where each stands: verified, or
+/// waiting for its payment (the desktop's wallet_states).
+pub fn network_wallet_states(dir: &Path) -> Result<Value, String> {
+    Ok(board_call(dir, "GET", "/me/wallet", None).map_err(board_err)?["wallets"].clone())
+}
+
+/// What proving a wallet takes: send `orn` ORN from `address`
+/// to `to` (the desktop's verify; the proof object itself).
+fn network_verify(dir: &Path, address: &str) -> Result<Value, String> {
+    Ok(board_call(
+        dir,
+        "POST",
+        "/me/wallet/verify",
+        Some(json!({ "address": address.trim().to_lowercase() })),
+    )
+    .map_err(board_err)?["proof"]
+        .clone())
+}
+
+/// Makes `address` the wallet Market buyers pay (a verified
+/// one, once the account has any) — the desktop's set_paid_wallet.
+pub fn network_set_paid_wallet(dir: &Path, address: &str) -> Result<(), String> {
+    board_call(
+        dir,
+        "POST",
+        "/me/wallet",
+        Some(json!({ "address": address.trim().to_lowercase(), "app": true })),
+    )
+    .map_err(board_err)?;
+    Ok(())
+}
+
+/// The proof for `orn` out of the account's wallet states.
+fn network_read_proof(dir: &Path, orn: &str) -> Result<Value, String> {
+    let states = network_wallet_states(dir)?;
+    states
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|p| p["address"].as_str() == Some(orn))
+        .ok_or_else(|| "The link request was removed.".to_string())
+}
+
+/// The link attempt/receipt files (the desktop's
+/// profile-link-{account}-{orn}[.attempt], in this wallet's
+/// own directory here: the board store is per-wallet too).
+fn profile_link_file(dir: &Path, account: i64, orn: &str) -> std::path::PathBuf {
+    dir.join(format!("profile-link-{account}-{orn}"))
+}
+
+/// Only construct receipt paths from a canonical Orien address.
+fn clear_profile_link_attempt(dir: &Path, account: i64, orn: &str) {
+    if core::parse_address(orn).is_err() {
+        return;
+    }
+    let file = profile_link_file(dir, account, orn);
+    let _ = std::fs::remove_file(file.with_extension("attempt"));
+    let _ = std::fs::remove_file(file);
+}
+
+/// The desktop's proof fingerprint: base, destination, amount.
+fn proof_fingerprint(proof: &Value) -> String {
+    format!(
+        "{} {} {}",
+        BOARD_BASE,
+        proof["to"].as_str().unwrap_or(""),
+        proof["orn"].as_str().unwrap_or("")
+    )
+}
+
+fn proof_submitted(dir: &Path, account: i64, proof: &Value) -> bool {
+    std::fs::read_to_string(profile_link_file(
+        dir,
+        account,
+        proof["address"].as_str().unwrap_or(""),
+    ))
+    .is_ok_and(|saved| saved == proof_fingerprint(proof))
+}
+
+/// Takes a wallet off the profile, verified or waiting, and
+/// clears its link attempt (the desktop's remove + clear).
+pub fn network_remove_wallet(dir: &Path, account: i64, address: &str) -> Result<(), String> {
+    network_check_account(dir, account)?;
+    board_call(
+        dir,
+        "POST",
+        "/me/wallet/remove",
+        Some(json!({ "address": address.trim().to_lowercase() })),
+    )
+    .map_err(board_err)?;
+    clear_profile_link_attempt(dir, account, address);
+    Ok(())
+}
+
+/// Parse an ORN amount the board states in decimal ("0.0004")
+/// into billionths, exactly (at most 9 decimal places).
+fn parse_orn_decimal(text: &str) -> Result<u64, String> {
+    let text = text.trim();
+    let (whole, frac) = match text.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (text, ""),
+    };
+    if whole.is_empty()
+        || !whole.bytes().all(|b| b.is_ascii_digit())
+        || frac.len() > 9
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err("the link amount is not a readable ORN amount".into());
+    }
+    let whole: u128 = whole.parse().map_err(|_| "the link amount is too large".to_string())?;
+    let mut frac_text = frac.to_string();
+    while frac_text.len() < 9 {
+        frac_text.push('0');
+    }
+    let frac: u128 = frac_text.parse().map_err(|_| "the link amount is too large".to_string())?;
+    u64::try_from(whole * 1_000_000_000 + frac)
+        .map_err(|_| "the link amount is too large".to_string())
+}
+
+/// The link quote (the desktop's profile_link_quote, minus the
+/// password/biometric fields this app's no-lock design never
+/// has): where the proof payment goes, what it is — or null
+/// when none is owed — and whether the link is already whole.
+pub fn network_link_quote(dir: &Path, account: i64, orn: &str) -> Result<Value, String> {
+    network_check_account(dir, account)?;
+    let proof = network_verify(dir, orn)?;
+    if proof["address"].as_str() != Some(orn) {
+        return Err("The wallet changed.".into());
+    }
+    let paid = proof["verified"].as_bool() == Some(true) || proof_submitted(dir, account, &proof);
+    Ok(json!({
+        "to": proof["to"],
+        "payment": if paid { Value::Null } else { proof["orn"].clone() },
+        "linked": !proof["solana_devnet"].is_null(),
+    }))
+}
+
+/// The proof payment itself (the desktop's send_proof): the
+/// amount is the board's own, under 0.001 ORN with its fee,
+/// never to the wallet itself; the order number is reserved
+/// in the attempt file BEFORE signing, so a crash or an
+/// ambiguous answer can never turn a retry into a second
+/// payment. A signed-but-unfinished outcome is an error here,
+/// never a receipt: the attempt stays, and confirming again
+/// resumes the SAME order through send_order_full.
+fn network_send_proof(
+    dir: &Path,
+    account: i64,
+    proof: &Value,
+    wallet: &mut Wallet,
+    genesis: &Genesis,
+) -> Result<(), String> {
+    let amount = parse_orn_decimal(proof["orn"].as_str().unwrap_or(""))?;
+    let recipient = core::parse_address(proof["to"].as_str().unwrap_or(""))?;
+    if recipient == wallet.address() || amount == 0 || amount >= 1_000_000 {
+        return Err("Invalid wallet-link payment.".into());
+    }
+    let fee = genesis.fee.on(&Kind::Payment, amount);
+    if amount.saturating_add(fee) >= 1_000_000 {
+        return Err("The total exceeds the approved wallet-link limit.".into());
+    }
+    let client = Client::new(genesis);
+    client.follow();
+    let status = client.account(&wallet.address(), wallet.next_seq());
+    if status.views.iter().all(Option::is_none) {
+        return Err("No validator could be reached.".into());
+    }
+    let file = profile_link_file(dir, account, proof["address"].as_str().unwrap_or(""));
+    let attempt = file.with_extension("attempt");
+    let fingerprint = proof_fingerprint(proof);
+    let saved = match std::fs::read_to_string(&attempt) {
+        Ok(saved) => Some(saved),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let seq = if let Some(previous) = saved
+        .as_deref()
+        .and_then(|s| s.split_once('\n'))
+        .filter(|(f, _)| *f == fingerprint)
+    {
+        previous.1.parse::<u64>().map_err(|e| e.to_string())?
+    } else {
+        write_replacing(&attempt, format!("{fingerprint}\n{}", status.seq).as_bytes(), true)
+            .map_err(|e| e.to_string())?;
+        status.seq
+    };
+    if seq < status.seq {
+        let cert = client.certificate(&wallet.address(), seq).ok_or(
+            "Waiting for Network to recognize the previous link attempt. Check the wallet card again shortly.",
+        )?;
+        if cert.order.kind != Kind::Payment || cert.order.to != recipient || cert.order.amount != amount {
+            let _ = std::fs::remove_file(&attempt);
+            return Err("Another payment used this order number. Review the link request again.".into());
+        }
+        // A matching certificate: the payment is in; wait for
+        // the profile to catch up (the caller's poll does).
+    } else {
+        match send_order_full(wallet, genesis, Kind::Payment, recipient, amount, Some(seq))? {
+            crate::core::SendOutcome::Final { .. } => {}
+            crate::core::SendOutcome::Pending { error, .. } => return Err(error),
+            crate::core::SendOutcome::Blocked { order, locked } => {
+                return Err(blocked_text(&order, locked))
+            }
+        }
+    }
+    write_replacing(&file, fingerprint.as_bytes(), true)
+        .map_err(|_| "Payment sent. Wait for ORN confirmation before trying again.".to_string())?;
+    Ok(())
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode_32(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The devnet half of the link (the desktop's
+/// finish_devnet_link): the server challenges, the wallet's
+/// OWN derived devnet key signs the locally built statement
+/// (orien-swap's profile::sign — the statement is constructed
+/// inside that function, never by the server), the server
+/// confirms. No coins move here; the signature is the proof.
+fn network_finish_devnet_link(
+    dir: &Path,
+    account: i64,
+    orn: &str,
+    key: &orien_swap::solana::Keypair,
+) -> Result<(), String> {
+    use orien_swap::solana;
+    let mut link = json!({
+        "account": account,
+        "orn": orn,
+        "sol": solana::text(&key.pubkey()),
+    });
+    let challenge = board_call(dir, "POST", "/me/wallet/sol-devnet/challenge", Some(link.clone()))
+        .map_err(board_err)?;
+    let nonce = hex_decode_32(challenge["nonce"].as_str().unwrap_or(""))
+        .ok_or("Invalid wallet-link challenge.")?;
+    let signature = solana::profile::sign(key, BOARD_BASE, account, orn, &nonce);
+    link["signature"] = json!(hex_encode(&signature));
+    board_call(dir, "POST", "/me/wallet/sol-devnet/confirm", Some(link)).map_err(board_err)?;
+    Ok(())
+}
+
+/// Confirm a wallet link (the desktop's profile_link_confirm):
+/// pay the proof if one is owed — only the exact quote the UI
+/// showed and the user approved (`to` + `payment` must match
+/// the fresh proof, or nothing is signed) — then wait for the
+/// board to see the payment and finish the devnet link. The
+/// wallet lock is released before the wait, as there.
+pub fn network_link_confirm(
+    dir: &Path,
+    account: i64,
+    orn: &str,
+    to: &str,
+    payment: Option<&str>,
+) -> Result<Value, String> {
+    network_check_account(dir, account)?;
+    let proof = network_read_proof(dir, orn)?;
+    if !proof["solana_devnet"].is_null() {
+        return Ok(json!({ "linked": true }));
+    }
+    let fingerprint = proof_fingerprint(&proof);
+    let (key, mut ready) = {
+        let genesis = pinned_genesis()?;
+        let mut guard = state();
+        let wallet = guard
+            .as_mut()
+            .ok_or_else(|| "no wallet is loaded".to_string())?;
+        if wallet.address().to_string() != orn {
+            return Err("The wallet changed.".into());
+        }
+        let key = orien_swap::solana::Keypair::from_secret(&wallet.solana_devnet_secret());
+        let ready = proof["verified"].as_bool() == Some(true);
+        if !ready && !proof_submitted(dir, account, &proof) {
+            if to != proof["to"].as_str().unwrap_or("") || payment != proof["orn"].as_str() {
+                return Err("Review the updated link request.".into());
+            }
+            network_send_proof(dir, account, &proof, wallet, &genesis)?;
+        }
+        (key, ready)
+    };
+    // Release the signer before waiting for the Network, as
+    // the desktop does: up to 36 × 5 s for the board to see
+    // the payment, resumable at any point by confirming again
+    // (no second payment — the attempt file guards it).
+    for _ in 0..36 {
+        if ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+        network_check_account(dir, account)?;
+        let p = network_read_proof(dir, orn)?;
+        if proof_fingerprint(&p) != fingerprint {
+            return Err("The link request changed.".into());
+        }
+        if !p["solana_devnet"].is_null() {
+            return Ok(json!({ "linked": true }));
+        }
+        ready = p["verified"].as_bool() == Some(true);
+    }
+    if !ready {
+        return Err(
+            "Your ORN payment is awaiting confirmation. Finish linking from this card later."
+                .into(),
+        );
+    }
+    network_finish_devnet_link(dir, account, orn, &key)?;
+    clear_profile_link_attempt(dir, account, orn);
+    Ok(json!({ "linked": true }))
+}
+
+/// The referral program's state for this account (the
+/// desktop's GET /me/referrals; board_call carries its 404
+/// rule: an unknown endpoint reads as a program not open).
+pub fn network_referrals(dir: &Path) -> Result<Value, String> {
+    board_call(dir, "GET", "/me/referrals", None).map_err(board_err)
+}
+
+/// Apply a friend's referral code; the answer is the fresh
+/// referral state, as the desktop's POST returns it.
+pub fn network_apply_referral(dir: &Path, code: &str) -> Result<Value, String> {
+    board_call(dir, "POST", "/me/referrals", Some(json!({ "code": code.trim() })))
+        .map_err(board_err)
+}
+
+/// A member's public profile: account, verified wallets,
+/// whether this account has blocked them (the desktop's
+/// market profile read).
+pub fn network_profile(dir: &Path, id: i64) -> Result<Value, String> {
+    board_call(dir, "GET", &format!("/profiles/{id}"), None).map_err(board_err)
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Profiles whose name matches `text`, with their verified
+/// wallets (the desktop's search): the profiles array.
+pub fn network_search(dir: &Path, text: &str) -> Result<Value, String> {
+    let answer = board_call(
+        dir,
+        "GET",
+        &format!("/profiles?q={}", percent_encode(text.trim())),
+        None,
+    )
+    .map_err(board_err)?;
+    Ok(answer["profiles"].clone())
+}
+
+/// Marketplace profiles for wallet addresses (the desktop's
+/// lookup): names and pictures keyed by address.
+pub fn network_lookup(dir: &Path, addresses: &[String]) -> Result<Value, String> {
+    board_call(dir, "POST", "/wallets/lookup", Some(json!({ "addresses": addresses })))
+        .map_err(board_err)
+}
+
+/// Block or unblock a member (the desktop's profile action).
+pub fn network_block(dir: &Path, id: i64, block: bool) -> Result<(), String> {
+    board_call(dir, "POST", &format!("/accounts/{id}/block"), Some(json!({ "block": block })))
+        .map_err(board_err)?;
+    Ok(())
+}
+
+/// The people this account has blocked ({blocked: [{id, name}]}).
+pub fn network_blocked(dir: &Path) -> Result<Value, String> {
+    board_call(dir, "GET", "/me/blocked", None).map_err(board_err)
+}
+
+/// Report a member's account (the desktop's report: kind
+/// "account", their id, the reason as typed).
+pub fn network_report(dir: &Path, id: i64, reason: &str) -> Result<(), String> {
+    board_call(
+        dir,
+        "POST",
+        "/reports",
+        Some(json!({ "kind": "account", "id": id, "reason": reason.trim() })),
+    )
+    .map_err(board_err)?;
+    Ok(())
+}
+
+/// Deletes the signed-in account for good; `confirm` is the
+/// account's name, typed to be sure (the desktop's
+/// delete_account). Signed out locally afterwards.
+pub fn network_delete_account(dir: &Path, confirm: &str) -> Result<(), String> {
+    board_call(dir, "POST", "/me/delete", Some(json!({ "confirm": confirm.trim() })))
+        .map_err(board_err)?;
+    let mut saved = board_load(dir);
+    saved.cookie = None;
+    saved.email = None;
+    board_save(dir, &saved)
+}
+
+/// Signs this device out of the Network account (the
+/// desktop's sign_out: the server is told, then the local
+/// session goes). The account itself is kept.
+pub fn network_sign_out(dir: &Path) -> Result<(), String> {
+    let _ = board_call(dir, "POST", "/signout", Some(json!({})));
+    let mut saved = board_load(dir);
+    saved.cookie = None;
+    saved.email = None;
+    board_save(dir, &saved)
+}
+
+// ---------------------------------------------------------------------------
+// JNI exports — Orien Network (§35). All replies are JSON
+// strings like the rest of the bridge. The link confirm is
+// the ONLY export in this section that can move coins, and
+// it moves them only with the exact quote (`to` + `payment`)
+// the UI showed the user and the user approved.
+// ---------------------------------------------------------------------------
+
+/// Read a dir argument for a Network export.
+macro_rules! net_dir {
+    ($env:expr, $dir:expr) => {
+        match dir_arg($env, $dir) {
+            Ok(d) => d,
+            Err(e) => return err_json(&e),
+        }
+    };
+}
+
+/// Read a string argument for a Network export.
+macro_rules! net_input {
+    ($env:expr, $value:expr) => {
+        match input($env, $value) {
+            Ok(v) => v,
+            Err(e) => return err_json(&e),
+        }
+    };
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkMe
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkMe(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_me_account(&dir) {
+            Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSaveProfile
+/// An empty messagesFrom leaves the stored choice untouched.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSaveProfile(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    name: JString,
+    bio: JString,
+    telegram: JString,
+    x: JString,
+    discord: JString,
+    messages_from: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let name = net_input!(env, &name);
+        let bio = net_input!(env, &bio);
+        let telegram = net_input!(env, &telegram);
+        let x = net_input!(env, &x);
+        let discord = net_input!(env, &discord);
+        let messages_from = net_input!(env, &messages_from);
+        let from = if messages_from.is_empty() { None } else { Some(messages_from.as_str()) };
+        match network_save_profile(&dir, &name, &bio, &telegram, &x, &discord, from) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkRemoveBanner
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkRemoveBanner(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_remove_banner(&dir) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkUploadImage
+/// The picked picture's raw bytes (the UI caps the pick at
+/// 10 MB too; the bridge enforces it again).
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkUploadImage(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    bytes: jni::objects::JByteArray,
+    banner: jboolean,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let bytes = match env.convert_byte_array(&bytes) {
+            Ok(b) => b,
+            Err(e) => return err_json(&format!("bad picture bytes: {e}")),
+        };
+        match network_upload_image(&dir, &bytes, banner != 0) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkImage
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkImage(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    name: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let name = net_input!(env, &name);
+        match network_image(&dir, &name) {
+            Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkWalletStates
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkWalletStates(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_wallet_states(&dir) {
+            Ok(value) => ok_json(json!({ "wallets": value })),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkVerifyQuote
+/// The quote only: it ASKS what a proof would cost; it sends
+/// nothing. The UI shows it and the user decides.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkVerifyQuote(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    account: jlong,
+    orn: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let orn = net_input!(env, &orn);
+        match network_link_quote(&dir, account, &orn) {
+            Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkLinkConfirm
+/// THE link confirm: pays the proof payment — only the exact
+/// `to` + `payment` the quote returned and the user approved
+/// on the confirm screen (an empty payment means the quote
+/// owed none: an already-paid or already-verified link being
+/// finished). The bridge re-reads the fresh proof and refuses
+/// if it no longer matches the approved quote.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkLinkConfirm(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    account: jlong,
+    orn: JString,
+    to: JString,
+    payment: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let orn = net_input!(env, &orn);
+        let to = net_input!(env, &to);
+        let payment = net_input!(env, &payment);
+        let payment = if payment.is_empty() { None } else { Some(payment.as_str()) };
+        match network_link_confirm(&dir, account, &orn, &to, payment) {
+            Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSetPaidWallet
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSetPaidWallet(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    address: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let address = net_input!(env, &address);
+        match network_set_paid_wallet(&dir, &address) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkRemoveWallet
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkRemoveWallet(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    account: jlong,
+    address: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let address = net_input!(env, &address);
+        match network_remove_wallet(&dir, account, &address) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkReferrals
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkReferrals(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_referrals(&dir) {
+            Ok(value) => ok_json(json!({ "referrals": value })),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkApplyReferral
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkApplyReferral(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    code: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let code = net_input!(env, &code);
+        match network_apply_referral(&dir, &code) {
+            Ok(value) => ok_json(json!({ "referrals": value })),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkProfile
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkProfile(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    id: jlong,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_profile(&dir, id) {
+            Ok(value) => ok_json(json!({ "profile": value })),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSearch
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSearch(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    text: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let text = net_input!(env, &text);
+        match network_search(&dir, &text) {
+            Ok(value) => ok_json(json!({ "profiles": value })),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkLookup
+/// Addresses travel comma-joined (an address never holds a
+/// comma); the reply is the board's own lookup object.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkLookup(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    addresses: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let addresses = net_input!(env, &addresses);
+        let list: Vec<String> = addresses
+            .split(',')
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect();
+        match network_lookup(&dir, &list) {
+            Ok(value) => ok_json(json!({ "lookup": value })),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkBlock
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkBlock(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    id: jlong,
+    block: jboolean,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_block(&dir, id, block != 0) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkBlocked
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkBlocked(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_blocked(&dir) {
+            Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkReport
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkReport(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    id: jlong,
+    reason: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let reason = net_input!(env, &reason);
+        match network_report(&dir, id, &reason) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkDeleteAccount
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkDeleteAccount(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    confirm: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        let confirm = net_input!(env, &confirm);
+        match network_delete_account(&dir, &confirm) {
+            Ok(()) => ok_json(json!({})),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSignOut
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeNetworkSignOut(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = net_dir!(env, &dir);
+        match network_sign_out(&dir) {
+            Ok(()) => ok_json(json!({})),
             Err(e) => err_json(&e),
         }
     })
