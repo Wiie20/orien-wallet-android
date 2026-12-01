@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The real Solana logo (§38, v0.9.3 — owner's order, 1 Dec
+  2026 23:00 WIB: "Logo solana juga dibikin logo aslinya
+  kaya orien"). The official Solana mark: three slanted
+  parallelogram bars under ONE diagonal gradient — purple
+  #9945FF at the top, through the brand's own stops
+  (#8752F3, #5497D5, #43B4CA, #28E0B7), to green #19FB9B
+  at the bottom. The gradient coordinates live in the
+  viewport's space, so all three bars sample the same
+  single gradient exactly as in the official artwork —
+  the top bar reads purple, the middle blue, the bottom
+  green. Geometry follows the official proportions: bar
+  height 18, gaps 13, slant offset 12, in a 96x80 viewport.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="38dp"
+    android:height="32dp"
+    android:viewportWidth="96"
+    android:viewportHeight="80">
+    <path android:pathData="M12,0 H96 L84,18 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="96"
+                android:endY="80">
+                <item android:offset="0" android:color="#FF9945FF" />
+                <item android:offset="0.25" android:color="#FF8752F3" />
+                <item android:offset="0.5" android:color="#FF5497D5" />
+                <item android:offset="0.7" android:color="#FF43B4CA" />
+                <item android:offset="0.88" android:color="#FF28E0B7" />
+                <item android:offset="1" android:color="#FF19FB9B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M12,31 H96 L84,49 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="96"
+                android:endY="80">
+                <item android:offset="0" android:color="#FF9945FF" />
+                <item android:offset="0.25" android:color="#FF8752F3" />
+                <item android:offset="0.5" android:color="#FF5497D5" />
+                <item android:offset="0.7" android:color="#FF43B4CA" />
+                <item android:offset="0.88" android:color="#FF28E0B7" />
+                <item android:offset="1" android:color="#FF19FB9B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M12,62 H96 L84,80 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="96"
+                android:endY="80">
+                <item android:offset="0" android:color="#FF9945FF" />
+                <item android:offset="0.25" android:color="#FF8752F3" />
+                <item android:offset="0.5" android:color="#FF5497D5" />
+                <item android:offset="0.7" android:color="#FF43B4CA" />
+                <item android:offset="0.88" android:color="#FF28E0B7" />
+                <item android:offset="1" android:color="#FF19FB9B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

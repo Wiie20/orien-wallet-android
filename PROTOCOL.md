@@ -3924,3 +3924,153 @@ keys × 16 tables, and NavGraph still counts 57 screens.
   and the forced-EMAS Home against a non-default picker
   theme are proven here only to the harness + build
   level.
+
+## §38 — v0.9.3 (versionCode 27): Home deduped and tightened — Send/Receive stand once, proportions follow the reference, the real Solana logo (owner's orders 1 Dec 2026 22:52 + 23:00 WIB) — BUILT, NOT PUBLISHED (owner's stop-publish order 1 Dec 2026 22:59 WIB)
+
+### 0. Publication status
+
+This build was completed and verified locally, and its
+source is committed in the staging tree — but it was NOT
+published: no GitHub release was created, no tag was
+pushed, and nothing was marked Latest. The owner's order
+(1 Dec 2026 22:59 WIB: "Jangan dipublish v.0.9.3. Publish
+aja yg v0.9.4") folds this work into v0.9.4, which builds
+on top of it and supersedes it. The version bump in the
+code (versionCode 27 / versionName "0.9.3") stays as
+committed; v0.9.4 raises it from here.
+
+### 1. Fix 1 — the Send/Receive duplication is gone
+
+The owner installed v0.9.2 on his real phone and flagged
+the obvious (1 Dec 2026 22:52 WIB: "Perbaiki send
+receive. Masa ada 2 di home."): the hero row carried
+Receive / Send / Swap, and the menu grid directly under
+it carried Send / Receive again — two doors twice.
+
+- The hero row is untouched: Receive / Send / Swap,
+  exactly as §37 shipped it.
+- Menu.kt now holds only the two destinations the hero
+  row does not have — EXCHANGE and APPS. HomeMenu.ITEMS
+  is those two items; the SEND and RECEIVE enum entries
+  are deleted, and menuNavigate's `when` is exhaustive
+  over the two remaining items.
+- The menu renders as ONE ROW of two wide pills, built
+  by the same actionPill as the hero row, destinations
+  unchanged (EXCHANGE → the Swap screen, APPS → the
+  in-app Browser), one tap navigates, labels printed on
+  the pills. Settings stays on the header gear.
+- No destination was lost: Send and Receive stand in
+  the hero row, opening the very same screens as
+  before.
+
+### 2. Fix 2 — proportions tightened to the reference
+
+The owner's second word on the same screenshot (1 Dec
+2026 22:52 WIB: "Bikin lebih proporsional"): on the
+real phone §37's Home stood vertically stretched — the
+pills too tall, the grid cells oversized, the spacing
+between blocks too loose, the balance number dominant.
+All figures below are Home-only; the shared builders
+(card(), body()) are untouched, so every other screen
+stands exactly as v0.9.2 shipped it.
+
+- actionPill: vertical padding 16dp → 7dp, glyph 21sp
+  → 20sp, label top padding 5dp → 3dp. A pill now
+  stands ~63dp tall (was ~88dp) — still well past the
+  48dp touch minimum.
+- The balance: 38sp → 33sp, its top padding 14dp →
+  10dp, so the number balances with the blocks below
+  instead of dominating them. The Updated line's top
+  padding 8dp → 6dp; the pull hint's bottom padding
+  16dp → 12dp.
+- Block spacing: the hero row's bottom margin 18dp →
+  12dp; the menu's bottom margin 18dp → 12dp; the
+  Market price line's top padding 10dp → 8dp; the
+  assets card's divider margins 12dp → 8dp; the
+  Browser and Explorer rows' vertical padding 6dp →
+  4dp.
+- The swap preview's lines, tightened inside
+  paintHomeSwap's serif loop (a Home-only painter):
+  the title's bottom padding 12dp → 8dp, the offer
+  lines' 12dp → 7dp, the closing line's → 0.
+- The EMAS palette, the block order, every text and
+  every behaviour are §37's, unchanged.
+
+### 3. The real Solana logo
+
+The owner's third order that evening (1 Dec 2026 23:00
+WIB: "Logo solana juga dibikin logo aslinya kaya
+orien"): the Solana row on Home showed a "☰" text
+glyph as a placeholder since §30, while the Orien row
+carried the real Orien logo. Now both rows carry the
+real marks.
+
+- New asset: res/drawable/solana_logo.xml — a vector
+  drawable of the official Solana mark. Three slanted
+  parallelogram bars (96×80 viewport: bar height 18,
+  gaps 13, slant offset 12, the official proportions)
+  under ONE diagonal linear gradient in the brand's
+  own stops — #9945FF → #8752F3 → #5497D5 → #43B4CA →
+  #28E0B7 → #19FB9B. The gradient's coordinates live
+  in the viewport's space, so all three bars sample
+  the same single gradient exactly as in the official
+  artwork: the top bar reads purple, the middle blue,
+  the bottom green.
+- Home's Solana row shows it through an ImageView in
+  the same 38dp slot the Orien logo occupies (3dp
+  padding); the "☰" TextView is deleted. The Orien
+  logo itself is untouched.
+- Verified in the built APK: AAPT compiled the asset
+  to drawable/solana_logo (plus its three gradient
+  path companions), each path carrying the full
+  six-stop gradient.
+
+### 4. What did NOT change
+
+Every other screen, and every v0.9.2 feature and
+behaviour: desktop parity phase 1 + 2, the send/swap/
+market wiring, the price convention, the PIN, the
+themes and languages. No new strings — the menu labels
+reuse the existing exchange / apps keys, so the
+language suite still stands at 622 keys × 16 tables,
+and NavGraph still counts 57 screens.
+
+### 5. Verification
+
+- JVM harness: ALL CHECKS PASSED, including the
+  rewritten menuChecks suite (the two items and their
+  order — exchange, apps; exactly two items; Send and
+  Receive pinned OUT of the menu; glyphs present and
+  unique; every label key in all sixteen tables; the
+  destinations SWAP / BROWSER, both real NavGraph
+  screens, both different) and the Network suite from
+  §35. NavGraph still proves Back routing +
+  termination for all 57 screens.
+- APK: v0.9.3 (versionCode 27), 6,612,163 bytes,
+  SHA-256
+  213c79f76246d3613623deb9ce91647f0bc4d197f597a0b6e61696bac6407a53,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v093.py — the §21.4 pattern
+  set, APK + staging tree): 0 hits on the APK; the
+  staging walk reports the same 26 pre-existing hits
+  as every tree since v0.7.0 (published BIP39 test
+  vectors in fixtures + long-documented public
+  addresses). This build adds zero new hits.
+- Screenshot: home-v093.png beside this file is an
+  OFF-DEVICE RENDER of the shipped Home layout
+  (render-home-v093.py — the EMAS palette values, the
+  view order, sizes and strings from showHome, and the
+  reference screenshot's sample data), not a device
+  capture: this toolchain carries no emulator or
+  system images, so no on-device screenshot exists. It
+  shows the deduped menu row, the tightened
+  proportions, and the real Solana logo in the coin
+  list.
+- No device testing — the owner's phone is the real
+  test, as with every release. This build was never
+  published (see §0), so its real-phone verification
+  happens when v0.9.4 ships the same Home.

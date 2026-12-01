@@ -87,6 +87,12 @@ import java.math.BigInteger
  * tap navigates, so the tap state machine and the pill
  * geometry checks are replaced by destination checks —
  * each item names the NavGraph screen its pill opens.
+ * §38 (v0.9.3) cuts the menu to two items — Exchange and
+ * Apps (owner, 1 Dec 22:52 WIB): the hero row above the
+ * menu already carries Receive / Send / Swap, so Send and
+ * Receive stood on Home twice. The menu checks now pin
+ * the two remaining items, their destinations (SWAP,
+ * BROWSER), and the dedupe itself.
  */
 fun main() {
     feeChecks()
@@ -1618,31 +1624,39 @@ private fun networkChecks() {
     println("Network checks PASSED (member store + tombstones + referral rules + profile helpers + link money rule + 118 keys x16)")
 }
 
-/** The Home action menu (§37, v0.9.2): four wide labelled
- * pills — Send, Receive, Exchange, Apps — in the desktop
- * menu's order, each with its Strings key (present in all
- * sixteen tables) and a glyph; and the destinations: each
- * item names the NavGraph screen its pill opens (the Send
- * flow, Receive, the Swap screen, the in-app Browser),
- * all four real screens and all four different. The §36
- * tap-to-expand state machine and pill geometry are gone
- * with the round shape (owner's second §37 correction,
- * 1 Dec 22:21 WIB): a pill shows its label and one tap
- * navigates, so there is nothing left to pin there. */
+/** The Home action menu (§37, v0.9.2; §38, v0.9.3): wide
+ * labelled pills in the desktop menu's order, each with
+ * its Strings key (present in all sixteen tables) and a
+ * glyph; and the destinations: each item names the
+ * NavGraph screen its pill opens, all real screens and
+ * all different. §37 shipped four pills (Send, Receive,
+ * Exchange, Apps); §38 (owner, 1 Dec 22:52 WIB) cut the
+ * menu to TWO — Exchange and Apps — because the hero row
+ * above it already carries Receive / Send / Swap, and
+ * Home showed Send and Receive twice. The checks below
+ * pin the dedupe itself: send/receive must NOT be menu
+ * items. The §36 tap-to-expand state machine and pill
+ * geometry are gone with the round shape: a pill shows
+ * its label and one tap navigates, so there is nothing
+ * left to pin there. */
 private fun menuChecks() {
     check(
         HomeMenu.ITEMS.map { it.labelKey } ==
-            listOf("send", "receive", "exchange", "apps"),
-        "home menu items/order (§37), was ${HomeMenu.ITEMS.map { it.labelKey }}"
+            listOf("exchange", "apps"),
+        "home menu items/order (§38), was ${HomeMenu.ITEMS.map { it.labelKey }}"
     )
-    check(HomeMenu.ITEMS.size == 4, "exactly four home menu items (§37)")
+    check(HomeMenu.ITEMS.size == 2, "exactly two home menu items (§38)")
     check(
-        HomeMenu.ITEMS.map { it.labelKey }.distinct().size == 4,
+        HomeMenu.ITEMS.map { it.labelKey }.distinct().size == 2,
         "menu label keys must be unique"
     )
     check(
         HomeMenu.ITEMS.none { it.labelKey == "articles" || it.labelKey == "settings" },
         "Articles and Settings are out of the menu (§37)"
+    )
+    check(
+        HomeMenu.ITEMS.none { it.labelKey == "send" || it.labelKey == "receive" },
+        "Send and Receive are out of the menu — the hero row carries them (§38)"
     )
     for (item in HomeMenu.ITEMS) {
         check(item.glyph.isNotBlank(), "menu glyph for ${item.labelKey} must not be blank")
@@ -1658,20 +1672,20 @@ private fun menuChecks() {
         }
     }
     check(
-        HomeMenu.ITEMS.map { it.glyph }.distinct().size == 4,
+        HomeMenu.ITEMS.map { it.glyph }.distinct().size == 2,
         "menu glyphs must be unique"
     )
 
-    // The destinations (§37): the four pills open the Send
-    // flow, Receive, the Swap screen and the Browser —
-    // the same flows the §36 round buttons reached.
+    // The destinations (§38): the two pills open the Swap
+    // screen and the Browser — the two destinations the
+    // hero row does not already offer.
     check(
         HomeMenu.ITEMS.map { it.dest } ==
-            listOf("SEND", "RECEIVE", "SWAP", "BROWSER"),
-        "home menu destinations (§37), was ${HomeMenu.ITEMS.map { it.dest }}"
+            listOf("SWAP", "BROWSER"),
+        "home menu destinations (§38), was ${HomeMenu.ITEMS.map { it.dest }}"
     )
     check(
-        HomeMenu.ITEMS.map { it.dest }.distinct().size == 4,
+        HomeMenu.ITEMS.map { it.dest }.distinct().size == 2,
         "menu destinations must be unique"
     )
     val screenNames = Screen.values().map { it.name }
@@ -1682,5 +1696,5 @@ private fun menuChecks() {
         )
     }
 
-    println("Home menu checks PASSED (4 pill items + destinations + keys x16)")
+    println("Home menu checks PASSED (2 pill items + destinations + keys x16)")
 }
