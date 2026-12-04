@@ -118,7 +118,8 @@ enum class Screen {
     ADDRESS_BOOK, ADDRESS_EDIT, EXPLORER, EXPLORER_DETAIL,
     NETWORK_ACCOUNT, NETWORK_SIGNIN, NETWORK_EDIT, NETWORK_LINK_CONFIRM,
     NETWORK_PROFILE, MEMBER_DETAIL, NETWORK_BLOCKED, NETWORK_DELETE,
-    REFERRALS
+    REFERRALS,
+    APPS, APP_RUN
 }
 
 object NavGraph {
@@ -156,7 +157,9 @@ object NavGraph {
             // straight Home (§23: Home is the only hub now).
             Screen.SEND, Screen.HISTORY, Screen.RECEIVE, Screen.SETTINGS,
             Screen.SWAP, Screen.MARKET, Screen.WALLETS, Screen.BROWSER,
-            Screen.QR, Screen.SOLANA, Screen.EXPLORER -> Screen.HOME
+            Screen.QR, Screen.SOLANA, Screen.EXPLORER, Screen.APPS -> Screen.HOME
+            // Mini apps (§43): an app runs over the Apps screen.
+            Screen.APP_RUN -> Screen.APPS
             // The Explorer's detail pages (§34).
             Screen.EXPLORER_DETAIL -> Screen.EXPLORER
             // The address book (§20, restored §34): the Send

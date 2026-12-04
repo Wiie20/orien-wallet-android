@@ -86,6 +86,11 @@ pub const USDC_DECIMALS: u8 = 6;
 const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ATA_PROGRAM: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+/// Solana's Memo program (§43, v0.9.8): a mini app's note rides
+/// with its SOL/USDC payment, as the desktop's app payments write
+/// it (solana_send.rs's MEMO_PROGRAM), so the app's server can
+/// match the payment to an order.
+const MEMO_PROGRAM: &str = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 
 /// The network fee for a one-signature transaction.
 pub const FEE_LAMPORTS: u64 = 5_000;
@@ -318,11 +323,33 @@ fn sign_transaction(key: &SigningKey, message: &[u8]) -> Vec<u8> {
     tx
 }
 
+/// The Memo instruction for a payment's note: no accounts, the
+/// note itself as data (the desktop's shape, verbatim).
+fn memo_instruction(memo: &str) -> Instruction {
+    Instruction {
+        program: decode_pubkey(MEMO_PROGRAM).expect("memo program id"),
+        accounts: vec![],
+        data: memo.as_bytes().to_vec(),
+    }
+}
+
 fn build_sol_transfer(
     key: &SigningKey,
     to: &[u8; 32],
     lamports: u64,
     blockhash: &[u8; 32],
+) -> Vec<u8> {
+    build_sol_transfer_memo(key, to, lamports, blockhash, "")
+}
+
+/// A SOL transfer with the app's note appended (§43): the note
+/// goes last, as the desktop's app_quote appends it to the plan.
+fn build_sol_transfer_memo(
+    key: &SigningKey,
+    to: &[u8; 32],
+    lamports: u64,
+    blockhash: &[u8; 32],
+    memo: &str,
 ) -> Vec<u8> {
     let payer = key.verifying_key().to_bytes();
     let system = decode_pubkey(SYSTEM_PROGRAM).expect("system program id");
@@ -337,7 +364,11 @@ fn build_sol_transfer(
         ],
         data,
     };
-    let message = compile_message(&payer, &[ix], blockhash);
+    let mut instructions = vec![ix];
+    if !memo.is_empty() {
+        instructions.push(memo_instruction(memo));
+    }
+    let message = compile_message(&payer, &instructions, blockhash);
     sign_transaction(key, &message)
 }
 
@@ -348,6 +379,21 @@ fn build_usdc_transfer(
     create_ata: bool,
     amount_micro: u64,
     blockhash: &[u8; 32],
+) -> Vec<u8> {
+    build_usdc_transfer_memo(key, to, dest_token_account, create_ata, amount_micro, blockhash, "")
+}
+
+/// A USDC transfer with the app's note appended (§43), the note
+/// last, as the desktop's app_quote appends it to the plan.
+#[allow(clippy::too_many_arguments)]
+fn build_usdc_transfer_memo(
+    key: &SigningKey,
+    to: &[u8; 32],
+    dest_token_account: Option<&[u8; 32]>,
+    create_ata: bool,
+    amount_micro: u64,
+    blockhash: &[u8; 32],
+    memo: &str,
 ) -> Vec<u8> {
     let payer = key.verifying_key().to_bytes();
     let system = decode_pubkey(SYSTEM_PROGRAM).expect("system program id");
@@ -389,6 +435,9 @@ fn build_usdc_transfer(
         ],
         data,
     });
+    if !memo.is_empty() {
+        instructions.push(memo_instruction(memo));
+    }
     let message = compile_message(&payer, &instructions, blockhash);
     sign_transaction(key, &message)
 }
@@ -558,6 +607,124 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTx(
             "ataRentLamports": (if create_ata { ATA_RENT_LAMPORTS } else { 0 }).to_string(),
             "destAta": encode_pubkey(&usdc_ata(&to)),
         }))
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildSolTxMemo
+/// A mini app's SOL payment (§43): the transfer plus the app's
+/// note under the Memo program, the desktop's app payment shape.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildSolTxMemo(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    to: JString,
+    lamports: JString,
+    blockhash: JString,
+    memo: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = match dir_arg(env, &dir) {
+            Ok(d) => d,
+            Err(e) => return err_json(&e),
+        };
+        let parsed = (|| -> Result<_, String> {
+            Ok((
+                decode_pubkey(&input(env, &to)?)?,
+                parse_amount(&input(env, &lamports)?)?,
+                parse_blockhash(&input(env, &blockhash)?)?,
+                input(env, &memo)?,
+            ))
+        })();
+        let (to, lamports, blockhash, memo) = match parsed {
+            Ok(values) => values,
+            Err(e) => return err_json(&e),
+        };
+        let key = match load_derived_key(&dir) {
+            Ok(k) => k,
+            Err(e) => return err_json(&e),
+        };
+        let tx = build_sol_transfer_memo(&key, &to, lamports, &blockhash, &memo);
+        ok_json(serde_json::json!({
+            "txBase64": Base64::encode_string(&tx),
+            "feeLamports": FEE_LAMPORTS.to_string(),
+        }))
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTxMemo
+/// A mini app's USDC payment (§43): as the plain USDC builder,
+/// plus the app's note under the Memo program.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaBuildUsdcTxMemo(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    to: JString,
+    micro: JString,
+    blockhash: JString,
+    dest_token_account: JString,
+    create_ata: jboolean,
+    memo: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = match dir_arg(env, &dir) {
+            Ok(d) => d,
+            Err(e) => return err_json(&e),
+        };
+        let parsed = (|| -> Result<_, String> {
+            let dest_text = input(env, &dest_token_account)?;
+            let dest = if dest_text.trim().is_empty() {
+                None
+            } else {
+                Some(decode_pubkey(&dest_text)?)
+            };
+            Ok((
+                decode_pubkey(&input(env, &to)?)?,
+                parse_amount(&input(env, &micro)?)?,
+                parse_blockhash(&input(env, &blockhash)?)?,
+                dest,
+                input(env, &memo)?,
+            ))
+        })();
+        let (to, micro, blockhash, dest, memo) = match parsed {
+            Ok(values) => values,
+            Err(e) => return err_json(&e),
+        };
+        let create_ata = create_ata != 0;
+        let key = match load_derived_key(&dir) {
+            Ok(k) => k,
+            Err(e) => return err_json(&e),
+        };
+        let tx = build_usdc_transfer_memo(&key, &to, dest.as_ref(), create_ata, micro, &blockhash, &memo);
+        ok_json(serde_json::json!({
+            "txBase64": Base64::encode_string(&tx),
+            "feeLamports": FEE_LAMPORTS.to_string(),
+            "ataRentLamports": (if create_ata { ATA_RENT_LAMPORTS } else { 0 }).to_string(),
+            "destAta": encode_pubkey(&usdc_ata(&to)),
+        }))
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeSolanaIsWallet
+/// Whether an address is a wallet key — a point on the Ed25519
+/// curve (the desktop's `is_solana_wallet`): an app may only be
+/// paid at a wallet address, never a program's.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeSolanaIsWallet(
+    env: JNIEnv,
+    _class: JClass,
+    address: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let text = match input(env, &address) {
+            Ok(t) => t,
+            Err(e) => return err_json(&e),
+        };
+        let wallet = decode_pubkey(&text)
+            .map(|bytes| CompressedEdwardsY(bytes).decompress().is_some())
+            .unwrap_or(false);
+        ok_json(serde_json::json!({ "wallet": wallet }))
     })
 }
 

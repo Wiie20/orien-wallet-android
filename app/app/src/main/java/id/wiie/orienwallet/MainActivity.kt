@@ -58,7 +58,9 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.math.BigDecimal
@@ -67,8 +69,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.view.MotionEvent
+import android.webkit.WebResourceResponse
+import java.util.zip.ZipInputStream
 
 /**
  * Orien Wallet — a My PCoin-style wallet on the official
@@ -807,6 +815,7 @@ class MainActivity : Activity() {
     private var swapStatusLine: TextView? = null
     private var swapMySlot: LinearLayout? = null
     private var swapBoardSlot: LinearLayout? = null
+    private var exchangesSlot: LinearLayout? = null
 
     // ------------------------------------------------------------ wallets (§21)
 
@@ -1245,6 +1254,21 @@ class MainActivity : Activity() {
     @Deprecated("The framework's single-activity back contract; " +
         "there is no AndroidX dispatcher in this app.")
     override fun onBackPressed() {
+        // §43: an app prompt is open — Back is the person's
+        // "no", and the waiting ask hears it.
+        if (appPromptOverlay != null) {
+            appPromptOutcome?.let { outcome ->
+                outcome.envelope = askRefused("The person said no.")
+                outcome.latch.countDown()
+                appPromptOutcome = null
+            }
+            closeAppPrompt()
+            return
+        }
+        if (screen == Screen.APP_RUN && appFullscreenView != null) {
+            hideAppFullscreen()
+            return
+        }
         // The Browser unwinds its own stack first (§21, extended
         // §24): an open popup closes before the main view's
         // history steps back; the screen graph routes only once
@@ -1295,6 +1319,7 @@ class MainActivity : Activity() {
             Screen.WALLET_EDIT -> showWalletEdit()
             Screen.WALLET_REMOVE -> showWalletRemove()
             Screen.BROWSER -> showBrowser()
+            Screen.APPS, Screen.APP_RUN -> showApps()
             Screen.CURRENCY -> showCurrency()
             Screen.THEME -> showTheme()
             Screen.LANGUAGE -> showLanguage()
@@ -2878,6 +2903,1568 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------ mini apps + exchanges (§43, v0.9.8)
+
+    /** §43 state: the running app (its WebView is kept across the
+     * sign-in detour, like the Browser's), the prompt overlay an
+     * app's ask is waiting on, and the leaderboard account ask
+     * parked while the person signs in to Orien Network. */
+    private var appRunId: String? = null
+    private var appManifest: MiniApps.Manifest? = null
+    private var appWebView: WebView? = null
+    private var appFullscreenView: View? = null
+    private var appPromptOverlay: FrameLayout? = null
+    private var appPromptOutcome: AskOutcome? = null
+    private var pendingAppAccount: AskOutcome? = null
+    private val appIconCache = HashMap<String, android.graphics.Bitmap>()
+
+    /** One app ask's answer slot: the Java bridge thread waits on
+     * the latch while the person reads the prompt. */
+    private class AskOutcome {
+        val latch = CountDownLatch(1)
+        @Volatile var envelope: String? = null
+    }
+
+    private fun askEnvelope(status: Int, body: JSONObject): String =
+        JSONObject().put("status", status).put("body", body).toString()
+
+    private fun askOk(body: JSONObject): String = askEnvelope(200, body)
+
+    private fun askRefused(message: String): String =
+        askEnvelope(400, JSONObject().put("error", message))
+
+    // ---- the local store: filesDir/miniapps, the desktop's layout
+
+    private fun appsRoot(): File = File(filesDir, "miniapps")
+
+    private fun appDir(id: String): File = File(appsRoot(), id)
+
+    private fun appFilesDir(id: String): File = File(appDir(id), "files")
+
+    private fun readAppText(id: String, name: String): String? =
+        try { File(appDir(id), name).readText() } catch (_: Exception) { null }
+
+    private fun writeAppText(id: String, name: String, text: String) {
+        try {
+            val dir = appDir(id)
+            dir.mkdirs()
+            File(dir, name).writeText(text)
+        } catch (_: Exception) { }
+    }
+
+    /** The apps actually on this phone: a folder with its kept
+     * record and its files. */
+    private fun installedAppIds(): List<String> {
+        val root = appsRoot()
+        val dirs = root.listFiles() ?: return emptyList()
+        return dirs.filter { it.isDirectory }
+            .map { it.name }
+            .filter { MiniApps.cleanId(it) == it && File(it.let { id -> appDir(id) }, "kept.json").exists()
+                && appFilesDir(it).isDirectory }
+            .sorted()
+    }
+
+    private fun keptApp(id: String): JSONObject? =
+        readAppText(id, "kept.json")?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+
+    private fun manifestOf(id: String): MiniApps.Manifest? =
+        try {
+            val text = File(appFilesDir(id), "orien-app.json").readText()
+            MiniApps.parseManifest(text)?.takeIf { it.id == id }
+        } catch (_: Exception) { null }
+
+    private fun appsOrder(): MiniApps.Order =
+        MiniApps.parseOrder(try { File(appsRoot(), "order.json").readText() } catch (_: Exception) { null })
+
+    private fun saveAppsOrder(order: MiniApps.Order) {
+        try {
+            appsRoot().mkdirs()
+            File(appsRoot(), "order.json").writeText(MiniApps.serializeOrder(order))
+        } catch (_: Exception) { }
+    }
+
+    private fun appsLines(): Map<String, MiniApps.Line> =
+        MiniApps.parseLines(try { File(appsRoot(), "sync.json").readText() } catch (_: Exception) { null })
+
+    private fun saveAppsLines(lines: Map<String, MiniApps.Line>) {
+        try {
+            appsRoot().mkdirs()
+            File(appsRoot(), "sync.json").writeText(MiniApps.serializeLines(lines))
+        } catch (_: Exception) { }
+    }
+
+    /** Installed apps in the person's order (the desktop's
+     * `ordered`: their order first, the rest by name). */
+    private fun orderedInstalled(): List<String> {
+        val installed = installedAppIds()
+        val order = appsOrder().apps
+        val first = order.filter { installed.contains(it) }
+        val rest = installed.filter { !first.contains(it) }
+            .sortedBy { manifestOf(it)?.name?.lowercase() ?: it }
+        return first + rest
+    }
+
+    /** Note an add/remove in the sync lines (the desktop's
+     * `note_change`). */
+    private fun noteAppChange(id: String, added: Boolean) {
+        val lines = appsLines().toMutableMap()
+        lines[id] = MiniApps.Line(added, System.currentTimeMillis())
+        saveAppsLines(lines)
+    }
+
+    /** Push this device's lines + order and take the account's
+     * merged answer: download apps added elsewhere, drop apps
+     * removed elsewhere, adopt a strictly newer order (the
+     * desktop's `sync_apps`). Runs off the UI thread; [done]
+     * fires on it either way. */
+    private fun syncApps(done: () -> Unit) {
+        background({
+            var changed = false
+            val reply = parse(OrienBridge.nativeAppsSync(
+                dir(), MiniApps.linesJson(appsLines()),
+                MiniApps.serializeOrder(appsOrder())))
+            if (reply.optBoolean("ok") && reply.optBoolean("signedIn")) {
+                val sync = reply.optJSONObject("sync")
+                val appsArray = sync?.optJSONArray("apps")
+                if (sync != null && appsArray != null) {
+                    // The bridge answers with the array form;
+                    // fold it back into the lines shape.
+                    val obj = JSONObject()
+                    for (i in 0 until appsArray.length()) {
+                        val line = appsArray.optJSONObject(i) ?: continue
+                        val id = line.optString("id")
+                        if (id.isEmpty()) continue
+                        obj.put(id, JSONObject()
+                            .put("added", line.optBoolean("added"))
+                            .put("changed", line.optLong("changed")))
+                    }
+                    val merged = MiniApps.parseLines(obj.toString())
+                    val installed = installedAppIds()
+                    for ((id, line) in merged) {
+                        if (line.added && !installed.contains(id)) {
+                            if (fetchAppPackage(id) == null) changed = true
+                        } else if (!line.added && installed.contains(id)) {
+                            appDir(id).deleteRecursively()
+                            changed = true
+                        }
+                    }
+                    saveAppsLines(merged)
+                    val remoteOrder = sync.optJSONObject("order")
+                    if (remoteOrder != null) {
+                        val theirs = MiniApps.parseOrder(remoteOrder.toString())
+                        if (theirs.changed > appsOrder().changed) {
+                            saveAppsOrder(theirs)
+                            changed = true
+                        }
+                    }
+                }
+            }
+            changed
+        }) { changed ->
+            if (changed && screen == Screen.APPS) showApps()
+            done()
+        }
+    }
+
+    /** Download + check + unpack one app version (the bridge
+     * checks the hash and Orien's approval; the unpack here
+     * follows the desktop's safety rules). Null when the app
+     * landed, else the refusal's text. Runs off the UI thread. */
+    private fun fetchAppPackage(id: String): String? {
+        val zipFile = File(cacheDir, "app-$id.zip")
+        val reply = parse(OrienBridge.nativeAppFetch(id, zipFile.absolutePath))
+        if (!reply.optBoolean("ok")) {
+            zipFile.delete()
+            return reply.optString("error", "The app could not be fetched.")
+        }
+        val version = reply.optString("version")
+        val hash = reply.optString("hash")
+        val staging = File(appsRoot(), ".staging-$id")
+        staging.deleteRecursively()
+        var ok = false
+        var failure: String? = null
+        try {
+            staging.mkdirs()
+            var files = 0
+            var bytes = 0L
+            ZipInputStream(FileInputStream(zipFile)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name
+                    if (entry.isDirectory) continue
+                    if (!MiniApps.safeEntryName(name)) return "The app's files are not in the shape Orien's rules allow."
+                    files++
+                    if (files > MiniApps.MOST_FILES) return "The app has too many files."
+                    val out = File(staging, name)
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { stream ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            bytes += read
+                            if (bytes > MiniApps.MOST_UNPACKED) return "The app is too large."
+                            stream.write(buffer, 0, read)
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+            val manifestText = File(staging, "orien-app.json").readText()
+            val manifest = MiniApps.parseManifest(manifestText)
+            if (manifest == null || manifest.id != id) return "The app's manifest does not name this app."
+            val target = appDir(id)
+            target.deleteRecursively()
+            target.mkdirs()
+            staging.renameTo(File(target, "files"))
+            writeAppText(id, "kept.json", JSONObject()
+                .put("version", version).put("hash", hash).toString())
+            ok = true
+        } catch (e: Exception) {
+            ok = false
+            failure = e.message ?: "The app could not be unpacked."
+        } finally {
+            staging.deleteRecursively()
+            zipFile.delete()
+        }
+        return if (ok) null else (failure ?: "The app could not be fetched.")
+    }
+
+    /** Load an image (an app icon, an exchange logo) into a view,
+     * off the UI thread, capped at [most] bytes. */
+    private fun loadImageInto(view: ImageView, url: String, most: Int) {
+        appIconCache[url]?.let { view.setImageBitmap(it); return }
+        background({
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                val bytes = conn.inputStream.readBytes()
+                conn.disconnect()
+                if (bytes.size > most) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) { null }
+        }) { bitmap ->
+            if (bitmap != null) {
+                appIconCache[url] = bitmap
+                view.setImageBitmap(bitmap)
+            }
+        }
+    }
+
+    // ---- the Apps screen: My Apps + Discover
+
+    private fun showApps() {
+        // A parked leaderboard ask dies with the screen it left.
+        pendingAppAccount?.let {
+            it.envelope = askOk(JSONObject().put("signedIn", false))
+            it.latch.countDown()
+            pendingAppAccount = null
+        }
+        // Arriving here leaves any running app behind (Back from
+        // APP_RUN routes here): flush its data and drop its
+        // WebView. The sign-in detour does NOT pass through here.
+        if (appWebView != null) {
+            flushAppData()
+            destroyAppWebView()
+            appRunId = null
+            appManifest = null
+        }
+        show(Screen.APPS, secure = false) { col ->
+            title(col, tr("apps"))
+            body(col, tr("apps_intro"), SECONDARY, 15f)
+            val mineSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(mineSlot)
+            paintMyApps(mineSlot)
+            body(col, tr("discover"), PRIMARY, 19f)
+            val discoverSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(discoverSlot)
+            body(discoverSlot, tr("loading"), MUTED, 15f)
+            // The account's other devices first (their adds and
+            // removes land here), then the catalog.
+            syncApps {
+                background({ parse(OrienBridge.nativeAppsCatalog("")) }) { reply ->
+                    if (screen != Screen.APPS) return@background
+                    paintDiscover(discoverSlot, reply)
+                }
+            }
+        }
+    }
+
+    /** My Apps: large-icon tiles in the person's order, with the
+     * hold-and-drag arrange the desktop has (§43). */
+    private fun paintMyApps(slot: LinearLayout) {
+        slot.removeAllViews()
+        body(slot, tr("my_apps"), PRIMARY, 19f)
+        val ids = orderedInstalled()
+        if (ids.isEmpty()) {
+            body(slot, tr("apps_none"), MUTED, 15f)
+            return
+        }
+        body(slot, tr("apps_arrange_hint"), MUTED, 13.5f)
+        val width = resources.displayMetrics.widthPixels
+        val cols = 4
+        val tileW = (width - dp(40) - dp(8) * (cols - 1)) / cols
+        val grid = GridLayout(this).apply { columnCount = cols }
+        slot.addView(grid)
+        val working = ids.toMutableList()
+        for ((index, id) in working.withIndex()) {
+            val manifest = manifestOf(id)
+            val tile = appTile(id, manifest, tileW)
+            grid.addView(tile)
+            attachAppDrag(tile, grid, working, index, tileW, cols)
+        }
+        // Removal sits in its own list under the grid (a phone
+        // long-press already means "arrange" here): one row per
+        // app, its name and a full-height Remove button.
+        val removeCard = card(slot)
+        for (id in working) {
+            val manifest = manifestOf(id)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val name = TextView(this).apply {
+                text = manifest?.name ?: id
+                setTextColor(PRIMARY)
+                textSize = 15f
+            }
+            row.addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val remove = Button(this).apply {
+                text = tr("remove")
+                minHeight = dp(48)
+                setOnClickListener { confirmRemoveApp(id, manifest?.name ?: id) }
+            }
+            row.addView(remove)
+            removeCard.addView(row)
+        }
+    }
+
+    /** One My Apps tile: the app's own icon, large, over its
+     * name. A tap opens the app. */
+    private fun appTile(id: String, manifest: MiniApps.Manifest?, size: Int): View {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            layoutParams = GridLayout.LayoutParams().apply {
+                width = size
+                height = GridLayout.LayoutParams.WRAP_CONTENT
+            }
+        }
+        val icon = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+            setImageResource(R.drawable.orien_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        tile.addView(icon)
+        val iconName = manifest?.icon
+        if (iconName != null) {
+            val iconFile = File(appFilesDir(id), iconName)
+            if (iconFile.exists()) {
+                background({ BitmapFactory.decodeFile(iconFile.absolutePath) }) { bitmap ->
+                    if (bitmap != null) icon.setImageBitmap(bitmap)
+                }
+            }
+        }
+        val label = TextView(this).apply {
+            text = manifest?.name ?: id
+            setTextColor(PRIMARY)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            maxLines = 2
+        }
+        tile.addView(label)
+        tile.setOnClickListener { openApp(id) }
+        return tile
+    }
+
+    /** Hold-and-drag rearranging: a long press picks the tile up,
+     * the finger carries it, and letting go drops it at the cell
+     * it hovers — the order saves and syncs (the desktop's
+     * 1.11.0 arrange). */
+    private fun attachAppDrag(
+        tile: View, grid: GridLayout, working: MutableList<String>,
+        startIndex: Int, tileW: Int, cols: Int
+    ) {
+        var dragging = false
+        var downX = 0f
+        var downY = 0f
+        var current = startIndex
+        val longPress = Runnable {
+            dragging = true
+            tile.elevation = dp(8).toFloat()
+            tile.alpha = 0.85f
+        }
+        tile.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    current = working.indexOf(tile.tag as? String ?: "")
+                    tile.postDelayed(longPress, 450)
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragging) return@setOnTouchListener false
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    view.translationX = dx
+                    view.translationY = dy
+                    val pitchX = tileW + dp(8)
+                    val pitchY = view.height + dp(8)
+                    if (pitchX > 0 && pitchY > 0) {
+                        val startCol = current % cols
+                        val startRow = current / cols
+                        val targetCol = (startCol + Math.round(dx / pitchX)).coerceIn(0, cols - 1)
+                        val targetRow = (startRow + Math.round(dy / pitchY)).coerceAtLeast(0)
+                        val target = (targetRow * cols + targetCol).coerceIn(0, working.size - 1)
+                        if (target != current && current >= 0) {
+                            val moved = working.removeAt(current)
+                            working.add(target, moved)
+                            current = target
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tile.removeCallbacks(longPress)
+                    if (!dragging) return@setOnTouchListener false
+                    dragging = false
+                    view.translationX = 0f
+                    view.translationY = 0f
+                    view.elevation = 0f
+                    view.alpha = 1f
+                    val order = appsOrder()
+                    saveAppsOrder(MiniApps.Order(working.toList(), System.currentTimeMillis()))
+                    if (order.apps != working) syncApps { }
+                    // Repaint so every tile sits at its new cell.
+                    (grid.parent as? LinearLayout)?.let { paintMyApps(it) }
+                    true
+                }
+                else -> false
+            }
+        }
+        tile.tag = working[startIndex]
+    }
+
+    private fun confirmRemoveApp(id: String, name: String) {
+        AlertDialog.Builder(this)
+            .setTitle(trf("app_remove_title", name))
+            .setMessage(tr("app_remove_body"))
+            .setNegativeButton(tr("cancel"), null)
+            .setPositiveButton(tr("remove")) { _, _ ->
+                background({ appDir(id).deleteRecursively(); true }) {
+                    noteAppChange(id, false)
+                    val order = appsOrder()
+                    saveAppsOrder(MiniApps.Order(
+                        order.apps.filter { it != id }, System.currentTimeMillis()))
+                    syncApps { }
+                    if (screen == Screen.APPS) showApps()
+                }
+            }
+            .show()
+    }
+
+    /** Discover: the catalog's apps with their own icons, their
+     * developer, and an Add / Update / Open button — gated by
+     * minWallet exactly as the desktop gates it. */
+    private fun paintDiscover(slot: LinearLayout, reply: JSONObject) {
+        slot.removeAllViews()
+        if (!reply.optBoolean("ok")) {
+            body(slot, tr("apps_load_failed"), MUTED, 15f)
+            return
+        }
+        val catalog = try { JSONObject(reply.optString("catalog")) } catch (_: Exception) { null }
+        val apps = catalog?.optJSONArray("apps")
+        if (apps == null) {
+            body(slot, tr("apps_load_failed"), MUTED, 15f)
+            return
+        }
+        val installed = installedAppIds()
+        for (i in 0 until apps.length()) {
+            val entry = apps.optJSONObject(i) ?: continue
+            val id = MiniApps.cleanId(entry.optString("id")) ?: continue
+            val name = entry.optString("name", id)
+            val version = entry.optString("version")
+            val minWallet = entry.optString("minWallet")
+            val tooOld = MiniApps.walletTooOld(minWallet.takeIf { it.isNotEmpty() })
+            val kept = if (installed.contains(id)) keptApp(id) else null
+            val c = card(slot)
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val icon = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                setImageResource(R.drawable.orien_logo)
+            }
+            head.addView(icon)
+            val iconPath = entry.optString("icon")
+            if (iconPath.isNotEmpty()) {
+                loadImageInto(icon, MiniApps.MARKET_BASE + iconPath, 1 shl 20)
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            texts.addView(TextView(this).apply {
+                text = name
+                setTextColor(PRIMARY)
+                textSize = 16.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            val developer = entry.optJSONObject("developer")?.optString("name") ?: ""
+            if (developer.isNotEmpty()) {
+                texts.addView(TextView(this).apply {
+                    text = trf("app_by", developer)
+                    setTextColor(MUTED)
+                    textSize = 13.5f
+                })
+            }
+            head.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            c.addView(head)
+            val about = entry.optString("description").ifEmpty { entry.optString("about") }
+            if (about.isNotEmpty()) body(c, about, SECONDARY, 14.5f)
+            when {
+                tooOld -> body(c, tr("app_needs_wallet_update_add"), MUTED, 14.5f)
+                kept == null -> button(c, tr("add_btn"), filled = true) { btn ->
+                    busyButton(btn, {
+                        val failure = fetchAppPackage(id)
+                        JSONObject().put("done", failure == null).put("error", failure ?: "")
+                    }) { result ->
+                        if (result.optBoolean("done")) {
+                            noteAppChange(id, true)
+                            val order = appsOrder()
+                            if (!order.apps.contains(id)) {
+                                saveAppsOrder(MiniApps.Order(
+                                    order.apps + id, System.currentTimeMillis()))
+                            }
+                            syncApps { }
+                            toast("$name ${tr("app_added")}")
+                            if (screen == Screen.APPS) showApps()
+                        } else {
+                            toast(result.optString("error"))
+                        }
+                    }
+                }
+                kept.optString("version") != version -> button(c, tr("update_btn"), filled = true) { btn ->
+                    busyButton(btn, {
+                        val failure = fetchAppPackage(id)
+                        JSONObject().put("done", failure == null).put("error", failure ?: "")
+                    }) { result ->
+                        if (result.optBoolean("done")) {
+                            if (screen == Screen.APPS) showApps()
+                        } else {
+                            toast(result.optString("error"))
+                        }
+                    }
+                }
+                else -> {
+                    body(c, tr("app_added"), MUTED, 13.5f)
+                    button(c, tr("open_btn"), filled = false) { openApp(id) }
+                }
+            }
+        }
+    }
+
+    // ---- the signed exchange list, inside Swap (§43)
+
+    /** Paint Orien's exchange list from the last verified copy.
+     * Nothing paints at all when no list has ever verified —
+     * an unverified list is never shown (the desktop's rule). */
+    private fun paintExchanges() {
+        val slot = exchangesSlot ?: return
+        slot.removeAllViews()
+        val raw = prefs().getString("exchangesList", null) ?: return
+        val list = try { JSONObject(raw) } catch (_: Exception) { return }
+        if (list.optLong("expires") in 1..(System.currentTimeMillis() / 1000)) return
+        val exchanges = list.optJSONArray("exchanges") ?: return
+        if (exchanges.length() == 0) return
+        val c = card(slot)
+        body(c, tr("exchanges_title"), PRIMARY, 17f)
+        body(c, tr("exchanges_intro"), MUTED, 14f)
+        for (i in 0 until exchanges.length()) {
+            val exchange = exchanges.optJSONObject(i) ?: continue
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(2))
+            }
+            val logoUrl = exchange.optString("logo")
+            val logoHash = exchange.optString("logoHash")
+            if (logoUrl.isNotEmpty() && logoHash.isNotEmpty()) {
+                val logo = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                }
+                head.addView(logo)
+                loadVerifiedLogo(logo, logoUrl, logoHash)
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            texts.addView(TextView(this).apply {
+                text = exchange.optString("name")
+                setTextColor(PRIMARY)
+                textSize = 16.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            val about = exchange.optString("about")
+            if (about.isNotEmpty()) {
+                texts.addView(TextView(this).apply {
+                    text = about
+                    setTextColor(MUTED)
+                    textSize = 13.5f
+                })
+            }
+            head.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            c.addView(head)
+            val pairs = exchange.optJSONArray("pairs") ?: continue
+            for (j in 0 until pairs.length()) {
+                val pair = pairs.optJSONObject(j) ?: continue
+                val url = pair.optString("url")
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(2), 0, dp(2))
+                }
+                val pairName = TextView(this).apply {
+                    text = pair.optString("pair")
+                    setTextColor(PRIMARY)
+                    textSize = 15.5f
+                }
+                row.addView(pairName, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                if (MiniApps.isHttpsUrl(url)) {
+                    val open = Button(this).apply {
+                        text = tr("open_btn")
+                        minHeight = dp(48)
+                        setOnClickListener {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            } catch (_: Exception) { }
+                        }
+                    }
+                    row.addView(open)
+                }
+                c.addView(row)
+            }
+        }
+    }
+
+    /** Fetch the list, verify Orien's signature in the bridge,
+     * and only then cache + repaint. Any failure keeps the last
+     * verified list (or nothing). */
+    private fun refreshExchanges() {
+        background({
+            try {
+                val conn = URL("https://orien.network/exchanges.json")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                parse(OrienBridge.nativeVerifyExchanges(text))
+            } catch (_: Exception) {
+                JSONObject().put("ok", false)
+            }
+        }) { reply ->
+            if (!reply.optBoolean("ok")) return@background
+            val list = reply.optJSONObject("list") ?: return@background
+            prefs().edit().putString("exchangesList", list.toString()).apply()
+            if (screen == Screen.SWAP) paintExchanges()
+        }
+    }
+
+    /** An exchange's logo, shown only when its BLAKE3 matches
+     * the hash in Orien's signed list (the desktop's check). */
+    private fun loadVerifiedLogo(view: ImageView, url: String, logoHash: String) {
+        appIconCache[url]?.let { view.setImageBitmap(it); return }
+        background({
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                val bytes = conn.inputStream.readBytes()
+                conn.disconnect()
+                if (bytes.size > 2 * 1024 * 1024) return@background null
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val hex = parse(OrienBridge.nativeBlake3Hex(b64)).optString("hex")
+                if (!hex.equals(logoHash, ignoreCase = true)) return@background null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) { null }
+        }) { bitmap ->
+            if (bitmap != null) {
+                appIconCache[url] = bitmap
+                view.setImageBitmap(bitmap)
+            }
+        }
+    }
+
+    /** Open an installed app, with the minWallet gate the
+     * desktop shows. The account's saved data for the app is
+     * fetched first (signed in only), as the desktop fetches it
+     * before the page loads. */
+    private fun openApp(id: String) {
+        val manifest = manifestOf(id)
+        if (manifest == null) {
+            toast(tr("app_gone"))
+            if (screen == Screen.APPS) showApps()
+            return
+        }
+        if (MiniApps.walletTooOld(manifest.minWallet)) {
+            toast(tr("app_needs_wallet_update_open"))
+            return
+        }
+        background({ parse(OrienBridge.nativeAppDataGet(dir(), id)) }) { reply ->
+            val kept = if (reply.optBoolean("ok") && reply.optBoolean("signedIn")
+                && !reply.isNull("kept")) reply.optJSONObject("kept") else null
+            appSyncedJson = kept?.toString()
+            if (kept != null) writeAppText(id, "data.json", kept.toString())
+            showAppRun(id, resume = false)
+        }
+    }
+
+    /** The account's kept copy for the running app, handed to
+     * its storage script at load ("null" = no sync script). */
+    private var appSyncedJson: String? = null
+
+    // ---- running an app: the Orien bar over its WebView
+
+    private fun showAppRun(id: String, resume: Boolean) {
+        val manifest = manifestOf(id)
+        if (manifest == null) {
+            toast(tr("app_gone"))
+            showApps()
+            return
+        }
+        appRunId = id
+        appManifest = manifest
+        show(Screen.APP_RUN, secure = false) { col ->
+            col.setPadding(0, 0, 0, 0)
+            // The Orien bar: the app's icon and name, and the
+            // way out — the desktop's bar over every app.
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(8), dp(8), dp(8))
+            }
+            val iconFile = manifest.icon?.let { File(appFilesDir(id), it) }
+            val barIcon = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                setImageResource(R.drawable.orien_logo)
+                if (iconFile != null && iconFile.exists()) {
+                    setImageBitmap(BitmapFactory.decodeFile(iconFile.absolutePath))
+                }
+            }
+            bar.addView(barIcon)
+            val name = TextView(this).apply {
+                text = manifest.name
+                setTextColor(PRIMARY)
+                textSize = 16f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(10), 0, 0, 0)
+            }
+            bar.addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val close = Button(this).apply {
+                text = tr("close_btn")
+                minHeight = dp(48)
+                minWidth = dp(48)
+                setOnClickListener { closeAppRun() }
+            }
+            bar.addView(close)
+            col.addView(bar)
+            val web = if (resume && appWebView != null) {
+                appWebView!!
+            } else {
+                appWebView?.let { old ->
+                    (old.parent as? ViewGroup)?.removeView(old)
+                    old.destroy()
+                }
+                createAppWebView(id, manifest)
+            }
+            (web.parent as? ViewGroup)?.removeView(web)
+            col.addView(web, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+    }
+
+    /** Leave the app: flush its saved data, drop its WebView,
+     * back to My Apps. */
+    private fun closeAppRun() {
+        flushAppData()
+        destroyAppWebView()
+        appRunId = null
+        appManifest = null
+        showApps()
+    }
+
+    private fun flushAppData() {
+        try {
+            appWebView?.evaluateJavascript(
+                "window.__orienFlush && window.__orienFlush()", null)
+        } catch (_: Exception) { }
+    }
+
+    private fun destroyAppWebView() {
+        appWebView?.let { web ->
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+        appWebView = null
+        hideAppFullscreen()
+    }
+
+    private fun createAppWebView(id: String, manifest: MiniApps.Manifest): WebView {
+        val web = WebView(this)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.settings.allowFileAccess = false
+        web.settings.allowContentAccess = false
+        web.addJavascriptInterface(AppJsBridge(id), "__OrienBridge")
+        web.webViewClient = AppWebViewClient(id, manifest)
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                appFullscreenView = view
+                (window.decorView as ViewGroup).addView(view, ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+
+            override fun onHideCustomView() {
+                hideAppFullscreen()
+            }
+        }
+        appWebView = web
+        web.loadUrl(MiniApps.origin(id) + "/index.html")
+        return web
+    }
+
+    private fun hideAppFullscreen() {
+        appFullscreenView?.let { view ->
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+        appFullscreenView = null
+    }
+
+    /** The app's own pages, served from its folder on this
+     * phone under its own origin — with the bridge script in
+     * every page and the desktop's content policy on it. */
+    private inner class AppWebViewClient(
+        val appId: String,
+        val manifest: MiniApps.Manifest
+    ) : WebViewClient() {
+
+        private fun emptyResponse(status: Int): WebResourceResponse {
+            val response = WebResourceResponse("text/plain", "UTF-8",
+                ByteArrayInputStream(ByteArray(0)))
+            if (status != 200) response.setStatusCodeAndReasonPhrase(status, "Not Found")
+            return response
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            // Navigation stays on the app's own pages (desktop).
+            return !(url.scheme == "https" && url.host == "$appId.apps.orien.network")
+        }
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest
+        ): WebResourceResponse? {
+            val url = request.url
+            if (url.scheme != "https" || url.host != "$appId.apps.orien.network") return null
+            var path = url.path ?: "/"
+            if (path.startsWith("/__orien/folder/")) return emptyResponse(404)
+            if (path.isEmpty() || path == "/") path = "/index.html"
+            val root = appFilesDir(appId).canonicalFile
+            val target = File(root, path.trimStart('/')).canonicalFile
+            if (!target.path.startsWith(root.path) || !target.isFile) return emptyResponse(404)
+            val mime = mimeFor(target.name)
+            val length = target.length()
+            var start = 0L
+            var end = length - 1
+            var partial = false
+            val range = request.requestHeaders["Range"]
+            if (range != null && range.startsWith("bytes=")) {
+                val parts = range.substring(6).split("-")
+                start = parts.getOrNull(0)?.toLongOrNull() ?: 0L
+                end = parts.getOrNull(1)?.toLongOrNull() ?: (length - 1)
+                if (start in 0..end && end < length) partial = true else {
+                    start = 0L; end = length - 1
+                }
+            }
+            val stream: java.io.InputStream = if (mime == "text/html" && !partial) {
+                val text = target.readText()
+                ByteArrayInputStream(
+                    injectAppScripts(text, manifest).toByteArray(Charsets.UTF_8))
+            } else {
+                val input = FileInputStream(target)
+                var toSkip = start
+                while (toSkip > 0) {
+                    val skipped = input.skip(toSkip)
+                    if (skipped <= 0) break
+                    toSkip -= skipped
+                }
+                input
+            }
+            val response = WebResourceResponse(mime, if (mime == "text/html") "UTF-8" else null, stream)
+            val headers = HashMap<String, String>()
+            if (mime == "text/html") {
+                headers["Content-Security-Policy"] = MiniApps.policy(manifest)
+            }
+            if (partial) {
+                response.setStatusCodeAndReasonPhrase(206, "Partial Content")
+                headers["Content-Range"] = "bytes $start-$end/$length"
+                headers["Accept-Ranges"] = "bytes"
+            }
+            if (headers.isNotEmpty()) response.setResponseHeaders(headers)
+            return response
+        }
+    }
+
+    /** The desktop's `mime`, for the files an app ships. */
+    private fun mimeFor(name: String): String =
+        when (name.substringAfterLast('.', "").lowercase()) {
+            "html", "htm" -> "text/html"
+            "js", "mjs" -> "text/javascript"
+            "css" -> "text/css"
+            "json" -> "application/json"
+            "wasm" -> "application/wasm"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "svg" -> "image/svg+xml"
+            "ico" -> "image/x-icon"
+            "mp3" -> "audio/mpeg"
+            "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            "woff2" -> "font/woff2"
+            "woff" -> "font/woff"
+            "ttf" -> "font/ttf"
+            "txt" -> "text/plain"
+            else -> "application/octet-stream"
+        }
+
+    /** Put the wallet's page script into an app's page, right
+     * after its <head> — the desktop's injection point. */
+    private fun injectAppScripts(html: String, manifest: MiniApps.Manifest): String {
+        val script = "<script>" + MiniApps.bridgeScript(
+            manifest, appSyncedJson ?: "null", manifest.bestWithController) + "</script>"
+        val head = html.indexOf("<head", ignoreCase = true)
+        if (head >= 0) {
+            val close = html.indexOf('>', head)
+            if (close >= 0) {
+                return html.substring(0, close + 1) + script + html.substring(close + 1)
+            }
+        }
+        return script + html
+    }
+
+    /** The Java side of `window.orien`: `ask` is the desktop's
+     * synchronous question (its answer envelope comes back as
+     * text); `post` carries the app's saved data and its ready
+     * note. */
+    private inner class AppJsBridge(val appId: String) {
+        @android.webkit.JavascriptInterface
+        fun ask(body: String): String = handleAppAsk(appId, body)
+
+        @android.webkit.JavascriptInterface
+        fun post(path: String, body: String) {
+            if (path == "/__orien/data") saveAppData(appId, body)
+            // "/__orien/ready" needs nothing here: the app is
+            // already on screen (the desktop hides its webview
+            // until ready; Android shows it from the first paint).
+        }
+    }
+
+    /** Keep one app's saved data: on this phone always, and
+     * with the account when signed in (the bridge answers
+     * signedIn=false otherwise and nothing is sent). */
+    private fun saveAppData(id: String, body: String) {
+        if (body.length > MiniApps.MOST_SAVED) return
+        val kept = try { JSONObject(body) } catch (_: Exception) { return }
+        val data = kept.optJSONObject("data") ?: return
+        val changed = kept.optLong("changed")
+        writeAppText(id, "data.json", kept.toString())
+        background({
+            parse(OrienBridge.nativeAppDataSave(dir(), id, data.toString(), changed))
+        }) { }
+    }
+
+    // ---- the asks: what an app may ask, and the prompts
+
+    private fun handleAppAsk(appId: String, body: String): String {
+        val manifest = manifestOf(appId) ?: return askRefused("This app is not installed.")
+        val question = try { JSONObject(body) } catch (_: Exception) {
+            return askRefused("Orien Wallet does not know that question.")
+        }
+        return when {
+            question.has("signIn") -> {
+                if (!manifest.may("signIn")) {
+                    askRefused("This app does not have the \"signIn\" permission.")
+                } else {
+                    appAskSignIn(manifest, question.optString("signIn"))
+                }
+            }
+            question.has("pay") -> {
+                val pay = question.optJSONObject("pay")
+                    ?: return askRefused("Orien Wallet does not know that question.")
+                if (!manifest.may("pay")) {
+                    askRefused("This app does not have the \"pay\" permission.")
+                } else {
+                    appAskPay(manifest, pay)
+                }
+            }
+            question.has("score") -> {
+                val score = question.optJSONObject("score")
+                    ?: return askRefused("Orien Wallet does not know that question.")
+                if (!manifest.may("leaderboard")) {
+                    askRefused("This app does not have the \"leaderboard\" permission.")
+                } else {
+                    appAskScore(manifest, score)
+                }
+            }
+            question.has("board") -> {
+                val board = question.optJSONObject("board")
+                    ?: return askRefused("Orien Wallet does not know that question.")
+                if (!manifest.may("leaderboard")) {
+                    askRefused("This app does not have the \"leaderboard\" permission.")
+                } else {
+                    appAskBoard(manifest, board)
+                }
+            }
+            question.has("account") -> {
+                if (!manifest.may("leaderboard")) {
+                    askRefused("This app does not have the \"leaderboard\" permission.")
+                } else {
+                    appAskAccount(manifest)
+                }
+            }
+            // The folder permission is the one desktop feature
+            // this wallet does not carry (PROTOCOL §43): the
+            // answer is an honest no, never a fake folder.
+            question.has("folder") -> askRefused(tr("app_folder_unsupported"))
+            else -> askRefused("Orien Wallet does not know that question.")
+        }
+    }
+
+    /** Show a question over the running app and wait for the
+     * person's answer (the desktop's `aside`, on the bridge
+     * thread). [build] fills the card and answers through the
+     * lambda it is given. */
+    private fun appPrompt(
+        manifest: MiniApps.Manifest,
+        build: (LinearLayout, (String) -> Unit) -> Unit
+    ): String {
+        val outcome = AskOutcome()
+        runOnUiThread {
+            if (screen != Screen.APP_RUN) {
+                outcome.envelope = askRefused("The app is not open.")
+                outcome.latch.countDown()
+                return@runOnUiThread
+            }
+            appPromptOutcome = outcome
+            showAppPromptCard(manifest) { col ->
+                build(col) { envelope ->
+                    if (appPromptOutcome == outcome) appPromptOutcome = null
+                    closeAppPrompt()
+                    outcome.envelope = envelope
+                    outcome.latch.countDown()
+                }
+            }
+        }
+        val answered = outcome.latch.await(10, TimeUnit.MINUTES)
+        if (!answered || outcome.envelope == null) {
+            runOnUiThread {
+                if (appPromptOutcome == outcome) {
+                    appPromptOutcome = null
+                    closeAppPrompt()
+                }
+            }
+            return askRefused("The person did not answer.")
+        }
+        return outcome.envelope!!
+    }
+
+    /** The prompt card over the app: dimmed app behind, the
+     * app's name on top, [build]'s rows under it. UI thread. */
+    private fun showAppPromptCard(manifest: MiniApps.Manifest, build: (LinearLayout) -> Unit) {
+        closeAppPrompt()
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(android.graphics.Color.argb(150, 0, 0, 0))
+        val cardCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(CARD)
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), CARD_STROKE)
+            }
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+        }
+        val scroll = android.widget.ScrollView(this)
+        scroll.addView(cardCol)
+        overlay.addView(scroll, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ).apply { leftMargin = dp(20); rightMargin = dp(20) })
+        title(cardCol, manifest.name, 20f)
+        build(cardCol)
+        (window.decorView as ViewGroup).addView(overlay, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        appPromptOverlay = overlay
+    }
+
+    private fun closeAppPrompt() {
+        appPromptOverlay?.let { overlay ->
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+        }
+        appPromptOverlay = null
+    }
+
+    private fun appAskSignIn(manifest: MiniApps.Manifest, nonce: String): String {
+        if (nonce.isEmpty() || nonce.length > 200) {
+            return askRefused("signIn needs a nonce from your server (up to 200 characters).")
+        }
+        val verdict = appPrompt(manifest) { col, answer ->
+            body(col, trf("app_signin_body", manifest.name), SECONDARY, 15.5f)
+            button(col, tr("sign_in"), filled = true) { answer(ASK_APPROVED) }
+            button(col, tr("cancel"), filled = false) { answer(askRefused("The person said no.")) }
+        }
+        if (verdict != ASK_APPROVED) return verdict
+        val reply = parse(OrienBridge.nativeSignInProof(dir(), MiniApps.origin(manifest.id), nonce))
+        if (!reply.optBoolean("ok")) {
+            return askRefused(reply.optString("error", "Sign-in failed."))
+        }
+        return askOk(JSONObject()
+            .put("address", reply.optString("address"))
+            .put("proof", reply.optString("proof")))
+    }
+
+    /** The sign-in proof a payment's nonce asks for, merged
+     * into its answer (the desktop's pay-with-sign-in). */
+    private fun signInPart(manifest: MiniApps.Manifest, nonce: String): JSONObject? {
+        val reply = parse(OrienBridge.nativeSignInProof(dir(), MiniApps.origin(manifest.id), nonce))
+        if (!reply.optBoolean("ok")) return null
+        return JSONObject()
+            .put("address", reply.optString("address"))
+            .put("proof", reply.optString("proof"))
+    }
+
+    private fun appAskPay(manifest: MiniApps.Manifest, pay: JSONObject): String {
+        val to = pay.optString("to")
+        val amount = pay.optString("amount")
+        val memo = pay.optString("memo")
+        val nonce = if (pay.isNull("nonce")) null else pay.optString("nonce")
+        val order = if (pay.isNull("order")) null else pay.optString("order")
+        val currency = pay.optString("currency", "ORN").uppercase()
+        if (nonce != null && !manifest.may("signIn")) {
+            return askRefused("This app does not have the \"signIn\" permission.")
+        }
+        if (order != null && !MiniApps.validOrder(order)) {
+            return askRefused("An order is up to 120 characters, on one line.")
+        }
+        if (!MiniApps.validMemo(memo)) {
+            return askRefused("A memo is up to 120 characters.")
+        }
+        return when (currency) {
+            "ORN" -> appPayOrn(manifest, to, amount, memo, nonce, order)
+            "SOL", "USDC" -> appPaySolana(manifest, currency, to, amount, memo, nonce)
+            else -> askRefused("currency is \"ORN\", \"SOL\" or \"USDC\".")
+        }
+    }
+
+    /** An ORN app payment: prompt with the fee, send, wait for
+     * final, then the receipt when the app named an order —
+     * the desktop's pay, step for step. */
+    private fun appPayOrn(
+        manifest: MiniApps.Manifest,
+        to: String,
+        amount: String,
+        memo: String,
+        nonce: String?,
+        order: String?
+    ): String {
+        if (!Regex("^[0-9a-fA-F]{64}$").matches(to)) {
+            return askRefused("pay needs an Orien address (64 letters and digits).")
+        }
+        val units = ornToUnits(amount)
+            ?: return askRefused("pay needs an amount, as a string such as \"12.5\".")
+        val balance = parse(OrienBridge.nativeGetBalance())
+        if (!balance.optBoolean("ok")) {
+            return askRefused(balance.optString("error", "The balance could not be read."))
+        }
+        val seqBefore = balance.optLong("seq")
+        val spendableBefore = balance.optString("spendableUnits", "0")
+        val fee = FeeMath.feeUnits(BigInteger(units))
+        if (BigInteger(spendableBefore) < BigInteger(units) + fee) {
+            return askRefused("Not enough ORN for this payment and its fee.")
+        }
+        val verdict = appPrompt(manifest) { col, answer ->
+            body(col, trf("app_pay_title", manifest.name), PRIMARY, 17f)
+            body(col, tr("to_label"), MUTED, 14.5f)
+            body(col, to.lowercase(), PRIMARY, 14.5f)
+            body(col, tr("amount_row"), MUTED, 14.5f)
+            body(col, trf("orn_fmt", formatOrn(units)), PRIMARY, 18f)
+            if (memo.isNotEmpty()) {
+                body(col, tr("memo_label"), MUTED, 14.5f)
+                body(col, memo, PRIMARY, 15f)
+            }
+            if (order != null) {
+                body(col, tr("order_label"), MUTED, 14.5f)
+                body(col, order, PRIMARY, 15f)
+            }
+            body(col, tr("network_fee"), MUTED, 14.5f)
+            body(col, trf("orn_fmt", formatOrn(fee.toString())), PRIMARY, 16f)
+            if (nonce != null) body(col, tr("app_pay_signsin"), SECONDARY, 14.5f)
+            button(col, tr("pay_btn"), filled = true) { answer(ASK_APPROVED) }
+            button(col, tr("cancel"), filled = false) { answer(askRefused("The person said no.")) }
+        }
+        if (verdict != ASK_APPROVED) return verdict
+        val sent = parse(OrienBridge.nativeSend(to.lowercase(), units))
+        if (!sent.optBoolean("ok")) {
+            return askRefused(sent.optString("error", "The payment did not go through."))
+        }
+        var seq = -1L
+        var feeUnits = fee.toString()
+        when (sent.optString("status")) {
+            "final" -> {
+                seq = sent.optLong("seq")
+                feeUnits = sent.optString("feeUnits", feeUnits)
+            }
+            "blocked" -> return askRefused(
+                "An earlier payment has to finish first; nothing was sent.")
+            "pending" -> {
+                // The Sending screen's own wait, on this thread:
+                // poll the payment's state until it proves final.
+                val address = walletAddress
+                    ?: return askRefused("The payment is on its way.")
+                var waited = 0L
+                while (waited < 90_000) {
+                    Thread.sleep(1_500)
+                    waited += 1_500
+                    val state = parse(OrienBridge.nativePaymentState(
+                        address, seqBefore, units, spendableBefore))
+                    if (!state.optBoolean("ok")) continue
+                    when (state.optString("state")) {
+                        "final" -> {
+                            seq = seqBefore
+                            break
+                        }
+                        "gone" -> return askRefused(
+                            "A checkpoint cancelled the payment; nothing moved.")
+                    }
+                }
+                if (seq < 0) {
+                    return askRefused(
+                        "The payment is still on its way; it is not final yet.")
+                }
+            }
+            else -> return askRefused("The payment did not go through.")
+        }
+        // The receipt (1.12.0): this app, this order, this exact
+        // payment — recorded on Orien Network once it is final.
+        var receipt = false
+        if (order != null) {
+            var attempts = 0
+            while (attempts < 3 && !receipt) {
+                attempts++
+                val proof = parse(OrienBridge.nativeSignInProof(
+                    dir(), MiniApps.origin(manifest.id),
+                    MiniApps.receiptNonce(seq, order)))
+                if (!proof.optBoolean("ok")) break
+                val bodyJson = JSONObject()
+                    .put("proof", proof.optString("proof"))
+                    .put("to", to.lowercase())
+                    .put("amount", units)
+                    .put("memo", memo)
+                val posted = parse(OrienBridge.nativeAppReceipt(manifest.id, bodyJson.toString()))
+                if (posted.optBoolean("ok")) {
+                    receipt = true
+                } else if (posted.optString("error").startsWith("refused:")) {
+                    break
+                } else if (attempts < 3) {
+                    Thread.sleep(2_000)
+                }
+            }
+        }
+        val answer = JSONObject()
+            .put("currency", "ORN")
+            .put("from", walletAddress ?: "")
+            .put("to", to.lowercase())
+            .put("amount", formatOrn(units))
+            .put("fee", formatOrn(feeUnits))
+            .put("seq", seq)
+        if (order != null) {
+            answer.put("order", order)
+            answer.put("receipt", receipt)
+        }
+        if (nonce != null) {
+            val part = signInPart(manifest, nonce)
+                ?: return askRefused("The payment went through, but sign-in failed.")
+            answer.put("address", part.optString("address"))
+            answer.put("proof", part.optString("proof"))
+        }
+        return askOk(answer)
+    }
+
+    /** A SOL or USDC app payment from the wallet's own Solana
+     * account (1.11.0): quoted with its network fee (and the
+     * one-time USDC-account rent when it applies) BEFORE the
+     * prompt, the app's memo riding under Solana's Memo
+     * program, answered once Solana confirms it. */
+    private fun appPaySolana(
+        manifest: MiniApps.Manifest,
+        currency: String,
+        to: String,
+        amount: String,
+        memo: String,
+        nonce: String?
+    ): String {
+        val isWallet = parse(OrienBridge.nativeSolanaIsWallet(to))
+        if (!isWallet.optBoolean("wallet")) {
+            return askRefused("The app asked to pay an address that is not a Solana wallet.")
+        }
+        val status = parse(OrienBridge.nativeSolanaStatus(dir()))
+        val from = status.optString("address")
+        if (from.isEmpty()) return askRefused("This wallet has no Solana account.")
+        val balances = fetchSolanaBalancesSync(from)
+            ?: return askRefused("Solana could not be reached.")
+        val lamports = BigInteger(balances.optString("lamports", "0"))
+        val feeLamports = BigInteger.valueOf(5_000)
+        var createAta = false
+        var rentLamports = BigInteger.ZERO
+        var destAccount: String? = null
+        val amountUnits: BigInteger
+        if (currency == "SOL") {
+            amountUnits = Solana.parseSol(amount)
+                ?: return askRefused("pay needs an amount, as a string such as \"12.5\".")
+            if (lamports < amountUnits + feeLamports) {
+                return askRefused("Not enough SOL for this payment and its fee.")
+            }
+        } else {
+            amountUnits = Solana.parseUsdc(amount)
+                ?: return askRefused("pay needs an amount, as a string such as \"12.5\".")
+            val usdcMicro = BigInteger(balances.optString("usdcMicro", "0"))
+            if (usdcMicro < amountUnits) {
+                return askRefused("Not enough USDC for this payment.")
+            }
+            val account = fetchSolanaTokenAccountSync(to)
+            if (account == null) {
+                createAta = true
+                rentLamports = BigInteger.valueOf(2_039_280)
+            } else {
+                destAccount = account.first
+            }
+            if (lamports < feeLamports + rentLamports) {
+                return askRefused("Not enough SOL for the network fee.")
+            }
+        }
+        val verdict = appPrompt(manifest) { col, answer ->
+            body(col, trf("app_pay_title", manifest.name), PRIMARY, 17f)
+            body(col, tr("to_label"), MUTED, 14.5f)
+            body(col, to, PRIMARY, 14.5f)
+            body(col, tr("amount_row"), MUTED, 14.5f)
+            body(col, "$amount $currency", PRIMARY, 18f)
+            body(col, tr("from_label"), MUTED, 14.5f)
+            body(col, from, PRIMARY, 14.5f)
+            if (memo.isNotEmpty()) {
+                body(col, tr("memo_label"), MUTED, 14.5f)
+                body(col, memo, PRIMARY, 15f)
+            }
+            body(col, tr("network_fee"), MUTED, 14.5f)
+            body(col, "${Solana.formatSol(feeLamports)} SOL", PRIMARY, 16f)
+            if (createAta) {
+                body(col, trf("sol_ata_note", Solana.formatSol(rentLamports)), SECONDARY, 14f)
+            }
+            if (nonce != null) body(col, tr("app_pay_signsin"), SECONDARY, 14.5f)
+            button(col, tr("pay_btn"), filled = true) { answer(ASK_APPROVED) }
+            button(col, tr("cancel"), filled = false) { answer(askRefused("The person said no.")) }
+        }
+        if (verdict != ASK_APPROVED) return verdict
+        val blockhashReply = solanaRpcSync(Solana.blockhashRequest())
+        val blockhash = blockhashReply?.optJSONObject("result")
+            ?.optJSONObject("value")?.optString("blockhash")
+            ?: return askRefused("Solana could not be reached.")
+        val built = if (currency == "SOL") {
+            parse(OrienBridge.nativeSolanaBuildSolTxMemo(
+                dir(), to, amountUnits.toString(), blockhash, memo))
+        } else {
+            parse(OrienBridge.nativeSolanaBuildUsdcTxMemo(
+                dir(), to, amountUnits.toString(), blockhash,
+                destAccount ?: "", createAta, memo))
+        }
+        if (!built.optBoolean("ok")) {
+            return askRefused(solErrorText(built.optString("error")))
+        }
+        val sendReply = solanaRpcSync(Solana.sendRequest(built.optString("txBase64")))
+        val sendError = sendReply?.optJSONObject("error")
+        if (sendReply == null || sendError != null) {
+            return askRefused(sendError?.optString("message") ?: "Solana could not be reached.")
+        }
+        val signature = sendReply.opt("result")?.toString()
+            ?: return askRefused("Solana could not be reached.")
+        // Wait for Solana's word on it (the desktop waits too):
+        // finalized or confirmed answers the pay; the wait
+        // giving up answers "pending", never a fake success.
+        var state = "pending"
+        var waited = 0L
+        while (waited < 60_000) {
+            val statusReply = solanaRpcSync(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getSignatureStatuses\"," +
+                    "\"params\":[[\"$signature\"],{\"searchTransactionHistory\":true}]}")
+            val value = statusReply?.optJSONObject("result")
+                ?.optJSONArray("value")?.optJSONObject(0)
+            if (value != null) {
+                if (!value.isNull("err")) {
+                    return askRefused("The payment failed on Solana.")
+                }
+                val confirmation = value.optString("confirmationStatus")
+                if (confirmation == "finalized" || confirmation == "confirmed") {
+                    state = confirmation
+                    break
+                }
+            }
+            Thread.sleep(1_500)
+            waited += 1_500
+        }
+        val answer = JSONObject()
+            .put("currency", currency)
+            .put("from", from)
+            .put("to", to)
+            .put("amount", if (currency == "SOL") {
+                Solana.formatSol(amountUnits)
+            } else {
+                Solana.formatUsdc(amountUnits)
+            })
+            .put("fee", Solana.formatSol(feeLamports))
+            .put("memo", memo)
+            .put("signature", signature)
+            .put("state", state)
+        if (nonce != null) {
+            val part = signInPart(manifest, nonce)
+                ?: return askRefused("The payment went through, but sign-in failed.")
+            answer.put("address", part.optString("address"))
+            answer.put("proof", part.optString("proof"))
+        }
+        return askOk(answer)
+    }
+
+    private fun appAskScore(manifest: MiniApps.Manifest, ask: JSONObject): String {
+        val board = ask.optString("board", "main")
+        if (!MiniApps.validBoard(board)) {
+            return askRefused("A board's name is 1 to 24 lowercase letters, digits and dashes.")
+        }
+        if (!boardSignedIn) {
+            return askOk(JSONObject().put("posted", false).put("signedIn", false))
+        }
+        val reply = parse(OrienBridge.nativeAppScorePost(
+            dir(), manifest.id, board, ask.optLong("score")))
+        if (!reply.optBoolean("ok")) {
+            return askRefused(reply.optString("error", "The score could not be posted."))
+        }
+        if (!reply.optBoolean("signedIn")) {
+            return askOk(JSONObject().put("posted", false).put("signedIn", false))
+        }
+        val posted = reply.optJSONObject("posted") ?: JSONObject()
+        return askOk(posted)
+    }
+
+    private fun appAskBoard(manifest: MiniApps.Manifest, ask: JSONObject): String {
+        val board = ask.optString("board", "main")
+        if (!MiniApps.validBoard(board)) {
+            return askRefused("A board's name is 1 to 24 lowercase letters, digits and dashes.")
+        }
+        val limit = ask.optLong("limit", 10).coerceIn(1, 100)
+        val reply = parse(OrienBridge.nativeAppScores(dir(), manifest.id, board, limit))
+        if (!reply.optBoolean("ok")) {
+            return askRefused(reply.optString("error", "The board could not be read."))
+        }
+        val boardJson = reply.optJSONObject("board") ?: JSONObject()
+        return askOk(shownBoard(boardJson))
+    }
+
+    /** A board as an app is shown it (the desktop's
+     * `shown_board`): pictures made whole, the account handle
+     * kept back. */
+    private fun shownBoard(board: JSONObject): JSONObject {
+        val out = JSONObject(board.toString())
+        fun fix(entry: JSONObject?) {
+            if (entry == null) return
+            entry.remove("handle")
+            val picture = entry.optString("picture")
+            if (picture.startsWith("/")) {
+                entry.put("picture", MiniApps.MARKET_BASE + picture)
+            }
+        }
+        val top = out.optJSONArray("top")
+        if (top != null) {
+            for (i in 0 until top.length()) fix(top.optJSONObject(i))
+        }
+        fix(out.optJSONObject("you"))
+        return out
+    }
+
+    /** The leaderboard sign-in ask: signed in, it answers at
+     * once; signed out, the prompt offers the sign-in screen —
+     * and this ask waits across it, the app still open behind
+     * (the WebView is kept, as the Browser's is). */
+    private fun appAskAccount(manifest: MiniApps.Manifest): String {
+        if (boardSignedIn) {
+            return askOk(JSONObject().put("signedIn", true))
+        }
+        val outcome = AskOutcome()
+        runOnUiThread {
+            if (screen != Screen.APP_RUN) {
+                outcome.envelope = askOk(JSONObject().put("signedIn", false))
+                outcome.latch.countDown()
+                return@runOnUiThread
+            }
+            showAppPromptCard(manifest) { col ->
+                body(col, tr("board_signin_body"), SECONDARY, 15.5f)
+                button(col, tr("sign_in"), filled = true) {
+                    pendingAppAccount = outcome
+                    closeAppPrompt()
+                    signInReturnScreen = Screen.APP_RUN
+                    showNetworkSignIn()
+                }
+                button(col, tr("cancel"), filled = false) {
+                    closeAppPrompt()
+                    outcome.envelope = askOk(JSONObject().put("signedIn", false))
+                    outcome.latch.countDown()
+                }
+            }
+        }
+        outcome.latch.await(10, TimeUnit.MINUTES)
+        return outcome.envelope ?: askOk(JSONObject().put("signedIn", false))
+    }
+
+    /** Back from the sign-in detour: the app is still there;
+     * its waiting ask hears the person signed in. */
+    private fun resumeAppAfterSignIn() {
+        val id = appRunId
+        if (id == null) {
+            showNetworkAccount()
+            return
+        }
+        showAppRun(id, resume = true)
+        pendingAppAccount?.let { outcome ->
+            outcome.envelope = askOk(JSONObject().put("signedIn", true))
+            outcome.latch.countDown()
+            pendingAppAccount = null
+        }
+    }
+
+    /** The prompt's "yes" — not an envelope; the caller does
+     * the work, then answers. */
+    private val ASK_APPROVED = "approved"
+
+    // ------------------------------------------------------------ browser (§21)
+
     // ------------------------------------------------------------ browser (§21)
 
     /** The one WebView, kept for the app's whole lifetime so its
@@ -3576,7 +5163,7 @@ class MainActivity : Activity() {
                         referralsFromHome = true
                         showReferrals()
                     }
-                    HomeMenuItem.APPS -> showBrowser()
+                    HomeMenuItem.APPS -> showApps()
                 }
             }
             val menuGrid = LinearLayout(this).apply {
@@ -6607,6 +8194,15 @@ class MainActivity : Activity() {
             button(col, tr("buy_code_btn")) { showSwapManualBuy() }
             swapBoardSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             col.addView(swapBoardSlot)
+            // §43 (v0.9.8): Orien's signed exchange list lives
+            // inside Swap, under the board (the desktop's 1.12.1
+            // "Choose an exchange"). Cache-first like the board:
+            // the last VERIFIED list paints instantly; the fresh
+            // fetch below replaces it only if it verifies too.
+            exchangesSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(exchangesSlot)
+            paintExchanges()
+            refreshExchanges()
             // Cache-first (§19): the board's last known offers and
             // history paint instantly from the smoothness cache; the
             // live reads below replace them when they land.
@@ -8603,7 +10199,13 @@ class MainActivity : Activity() {
     private fun finishNetworkSignIn() {
         boardSignedIn = true
         signInStep = 0
-        if (signInReturnScreen == Screen.REFERRALS) showReferrals() else showNetworkAccount()
+        when (signInReturnScreen) {
+            Screen.REFERRALS -> showReferrals()
+            // §43: a mini app's leaderboard ask is waiting.
+            Screen.APP_RUN -> resumeAppAfterSignIn()
+            else -> showNetworkAccount()
+        }
+        signInReturnScreen = Screen.NETWORK_ACCOUNT
     }
 
     /** Edit the profile: username, bio, socials, who can message,

@@ -90,6 +90,14 @@ mod swaps;
 /// payment path stays untouched.
 mod solana;
 
+/// Mini apps, app-payment receipts and the signed exchange list
+/// (§43, v0.9.8): the desktop wallet's apps/wallet board.rs +
+/// miniapps.rs surface, in the bridge like the swap board — the
+/// Market calls, the sign-in proofs (making them for apps and
+/// receipts, checking them for app versions and the exchange
+/// list). No mining anywhere in this module either.
+mod apps;
+
 mod core {
     use super::pinned_genesis;
     use orien_ledger::{AccountId, Genesis, Kind, Signature, SignedOrder, Signer};

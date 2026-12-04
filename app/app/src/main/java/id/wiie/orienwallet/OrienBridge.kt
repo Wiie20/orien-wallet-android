@@ -295,4 +295,81 @@ object OrienBridge {
         dir: String, to: String, micro: String, blockhash: String,
         destTokenAccount: String, createAta: Boolean
     ): String
+
+    /** A mini app's SOL payment (§43): the transfer plus the
+     * app's note under Solana's Memo program. */
+    external fun nativeSolanaBuildSolTxMemo(
+        dir: String, to: String, lamports: String, blockhash: String, memo: String
+    ): String
+
+    /** A mini app's USDC payment (§43): as the plain USDC
+     * builder, plus the app's Memo-program note. */
+    external fun nativeSolanaBuildUsdcTxMemo(
+        dir: String, to: String, micro: String, blockhash: String,
+        destTokenAccount: String, createAta: Boolean, memo: String
+    ): String
+
+    /** {"ok":true,"wallet":bool} — whether an address is a
+     * wallet key (on the Ed25519 curve), the only kind a mini
+     * app may be paid at. */
+    external fun nativeSolanaIsWallet(address: String): String
+
+    // ---------------------------------------------------------------
+    // Mini apps, receipts, the signed exchange list (§43, v0.9.8):
+    // the desktop wallet's 1.10–1.12 surface. The bridge owns the
+    // Market calls (with the versioned User-Agent the server
+    // gates minWallet on), the sign-in proofs — made for an app's
+    // signIn and for a payment receipt, checked for Orien's own
+    // app approvals and the exchange list — and the package
+    // download with its hash + approval checks. Kotlin owns the
+    // screens, the WebView, the prompts and the unpacking. No
+    // mining anywhere in this surface.
+    // ---------------------------------------------------------------
+
+    /** {"ok":true,"address":...,"proof":...} — this wallet's
+     * sign-in proof for an origin + one-time value. */
+    external fun nativeSignInProof(dir: String, origin: String, nonce: String): String
+
+    /** {"ok":true,"hex":...} — the BLAKE3 of base64'd bytes
+     * (an exchange logo's check against the signed list). */
+    external fun nativeBlake3Hex(b64: String): String
+
+    /** Check the signed exchange list end to end; on success
+     * the reply carries the parsed list under "list". */
+    external fun nativeVerifyExchanges(text: String): String
+
+    /** Orien's signed approval check for one app version. */
+    external fun nativeVerifyAppApproval(
+        app: String, version: String, hash: String, signer: String, signature: String
+    ): String
+
+    /** The Discover catalog (id "" = all apps, else one app);
+     * the reply carries it under "catalog". */
+    external fun nativeAppsCatalog(id: String): String
+
+    /** Download + fully check one app version and write its zip
+     * to destPath; reply carries {version, hash, size}. */
+    external fun nativeAppFetch(id: String, destPath: String): String
+
+    /** POST one payment receipt to the Market; an error starting
+     * "refused:" is the server's refusal, not a network problem. */
+    external fun nativeAppReceipt(app: String, bodyJson: String): String
+
+    /** Send this device's app lines + order, get the account's
+     * merged back under "sync" (or "signedIn": false). */
+    external fun nativeAppsSync(dir: String, linesJson: String, orderJson: String): String
+
+    /** The account's saved data for one app, under "kept"
+     * (or "signedIn": false). */
+    external fun nativeAppDataGet(dir: String, id: String): String
+
+    /** Keep one app's saved data with the account. */
+    external fun nativeAppDataSave(dir: String, id: String, dataJson: String, changed: Long): String
+
+    /** Put a score on an app's leaderboard; the server's answer
+     * lands under "posted" (or "signedIn": false). */
+    external fun nativeAppScorePost(dir: String, id: String, board: String, score: Long): String
+
+    /** The top of an app's leaderboard, under "board". */
+    external fun nativeAppScores(dir: String, id: String, board: String, limit: Long): String
 }

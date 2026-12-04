@@ -13,6 +13,7 @@ import id.wiie.orienwallet.Currency
 import id.wiie.orienwallet.FeeMath
 import id.wiie.orienwallet.HomeMenu
 import id.wiie.orienwallet.HomeMenuItem
+import id.wiie.orienwallet.MiniApps
 import id.wiie.orienwallet.NavGraph
 import id.wiie.orienwallet.Network
 import id.wiie.orienwallet.PinLock
@@ -125,7 +126,112 @@ fun main() {
     explorerChecks()
     networkChecks()
     menuChecks()
+    miniAppsChecks()
     println("ALL CHECKS PASSED")
+}
+
+/** Mini apps (§43, v0.9.8): the id rules, the minWallet gate,
+ * the manifest read, the order + sync-line files, the unpack
+ * safety rules, the content policy, and the bridge script's
+ * shape — the pure half of the desktop's miniapps.rs. */
+private fun miniAppsChecks() {
+    // Ids: 1–40 of lowercase letters, digits and dashes.
+    check(MiniApps.cleanId("alexandria") == "alexandria", "app id passes")
+    check(MiniApps.cleanId("") == null, "empty app id refused")
+    check(MiniApps.cleanId("Bad Id") == null, "spaced app id refused")
+    check(MiniApps.cleanId("a".repeat(41)) == null, "long app id refused")
+    check(MiniApps.cleanId("under_score") == null, "underscore app id refused")
+    // Boards and orders.
+    check(MiniApps.validBoard("main"), "board name passes")
+    check(!MiniApps.validBoard("Main"), "board capitals refused")
+    check(!MiniApps.validBoard("a".repeat(25)), "long board refused")
+    check(MiniApps.validOrder("order-42"), "order passes")
+    check(!MiniApps.validOrder("a".repeat(121)), "long order refused")
+    check(!MiniApps.validOrder("two\nlines"), "control order refused")
+    check(MiniApps.receiptNonce(7, "order-42") == "orien-pay/1 7 order-42",
+        "receipt nonce shape")
+    check(MiniApps.origin("alexandria") == "https://alexandria.apps.orien.network",
+        "app origin shape")
+    // The minWallet gate judges against the API level this
+    // build implements (1.12.0).
+    check(!MiniApps.walletTooOld(null), "no minWallet, no gate")
+    check(!MiniApps.walletTooOld("1.10.0"), "older minWallet passes")
+    check(!MiniApps.walletTooOld("1.12.0"), "same minWallet passes")
+    check(MiniApps.walletTooOld("1.12.1"), "newer minWallet gates")
+    check(MiniApps.walletTooOld("2"), "a future major gates")
+    // The manifest read: fields, servers pruned to origins,
+    // permissions, the controller flag, minWallet.
+    val manifest = MiniApps.parseManifest(
+        """{"id":"alexandria","name":"Alexandria","version":"1.1.1",
+          "description":"Books","icon":"icon.png",
+          "servers":["https://books.example.com/app","http://no.example.com"],
+          "permissions":["signIn","pay"],"bestWithController":true,
+          "minWallet":"1.12.0"}"""
+    )
+    check(manifest != null, "manifest parses")
+    check(manifest!!.id == "alexandria" && manifest.name == "Alexandria",
+        "manifest identity")
+    check(manifest.servers == listOf("https://books.example.com"),
+        "manifest servers pruned to https origins, was ${manifest.servers}")
+    check(manifest.may("pay") && manifest.may("signIn") && !manifest.may("folder"),
+        "manifest permissions")
+    check(manifest.bestWithController && manifest.minWallet == "1.12.0",
+        "manifest flags")
+    check(MiniApps.parseManifest("""{"name":"No id"}""") == null,
+        "a manifest without an id is refused")
+    // The content policy: self + named servers; the market
+    // joins only with the leaderboard permission.
+    val policy = MiniApps.policy(manifest)
+    check(policy.contains("connect-src 'self' https://books.example.com"),
+        "policy names the app's servers")
+    check(!policy.contains("orien.network"), "no market without leaderboard")
+    val boardManifest = MiniApps.parseManifest(
+        """{"id":"game","name":"Game","version":"1","servers":[],
+          "permissions":["leaderboard"]}""")
+    check(MiniApps.policy(boardManifest!!).contains("https://orien.network"),
+        "leaderboard adds the market to the policy")
+    // Unpack safety: the desktop's rules.
+    check(MiniApps.safeEntryName("index.html"), "plain entry passes")
+    check(MiniApps.safeEntryName("js/app.js"), "nested entry passes")
+    check(!MiniApps.safeEntryName("/abs.html"), "absolute entry refused")
+    check(!MiniApps.safeEntryName("a\\b.html"), "backslash entry refused")
+    check(!MiniApps.safeEntryName("../up.html"), "dot-dot entry refused")
+    check(!MiniApps.safeEntryName(".hidden/x"), "hidden entry refused")
+    check(!MiniApps.safeEntryName("a//b"), "empty part refused")
+    // The order file round-trips; ids that are not ids drop.
+    val order = MiniApps.parseOrder("""{"apps":["alexandria","game"],"changed":42}""")
+    check(order.apps == listOf("alexandria", "game") && order.changed == 42L,
+        "order parses")
+    check(MiniApps.parseOrder(MiniApps.serializeOrder(order)) == order,
+        "order round-trips")
+    check(MiniApps.parseOrder("""{"apps":["Bad Id"],"changed":1}""").apps.isEmpty(),
+        "order drops bad ids")
+    // The sync lines round-trip, both shapes.
+    val lines = MiniApps.parseLines(
+        """{"alexandria":{"added":true,"changed":5},"game":{"added":false,"changed":9}}""")
+    check(lines["alexandria"] == MiniApps.Line(true, 5), "line parses")
+    check(lines["game"] == MiniApps.Line(false, 9), "removed line parses")
+    check(MiniApps.parseLines(MiniApps.serializeLines(lines)) == lines,
+        "lines round-trip")
+    check(MiniApps.linesJson(lines).contains("\"id\":\"game\""),
+        "lines send as an array")
+    // Exchange links: https only.
+    check(MiniApps.isHttpsUrl("https://noirtrade.com/trade?pair=ORN_USDT"),
+        "exchange link passes")
+    check(!MiniApps.isHttpsUrl("http://noirtrade.com/trade"),
+        "plain http refused")
+    // The bridge script: version 3, the app's identity, the
+    // currencies, the Android prelude in front.
+    val script = MiniApps.bridgeScript(manifest, "null", false)
+    check(script.contains("window.__OrienBridge"), "bridge prelude present")
+    check(script.contains("version: 3"), "bridge is v3")
+    check(script.contains("\"alexandria\""), "bridge names the app")
+    check(script.contains("[\"ORN\", \"SOL\", \"USDC\"]"), "bridge currencies")
+    check(!script.contains("__orien_synced"), "no sync script when signed out")
+    val synced = MiniApps.bridgeScript(
+        manifest, """{"data":{},"changed":1}""", false)
+    check(synced.contains("__orien_synced"), "sync script when the account keeps a copy")
+    check(!script.contains("controller"), "no controller card unasked")
 }
 
 private fun check(cond: Boolean, msg: String) {
@@ -1757,7 +1863,7 @@ private fun menuChecks() {
     // too, and that duplication is what §40 removes.)
     check(
         HomeMenu.ITEMS.map { it.dest } ==
-            listOf("REFERRALS", "BROWSER"),
+            listOf("REFERRALS", "APPS"),
         "home menu destinations (§40), was ${HomeMenu.ITEMS.map { it.dest }}"
     )
     check(

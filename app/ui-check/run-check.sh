@@ -39,6 +39,7 @@ $JAVA -cp "$COMPILER:$STDLIB:$COROUTINES:$TROVE:$ANNOTATIONS" org.jetbrains.kotl
     $BASE/app/app/src/main/java/id/wiie/orienwallet/ChartMath.kt \
     $BASE/app/app/src/main/java/id/wiie/orienwallet/Explorer.kt \
     $BASE/app/app/src/main/java/id/wiie/orienwallet/Network.kt \
+    $BASE/app/app/src/main/java/id/wiie/orienwallet/MiniApps.kt \
     $BASE/app/app/src/main/java/id/wiie/orienwallet/Menu.kt \
     $BASE/app/ui-check/UiLogicCheck.kt
 

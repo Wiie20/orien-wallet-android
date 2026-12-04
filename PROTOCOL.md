@@ -4608,3 +4608,151 @@ the real test of the framing, as with every release.
   (§42.3) stand as the layout record. No device
   testing — the owner's phone is the real test, as
   with every release.
+
+## 43. v0.9.8 — Mini apps, the signed exchange list in Swap, payment receipts, SOL/USDC payments (owner, 5 Dec 02:54–02:55 WIB)
+
+The owner ordered the desktop wallet's 1.10–1.12.1 surface
+on 5 Dec 02:54 WIB ("Gass update wallet, tambahin receipt
+di network, perbarui mini app, daftar exchange taro di
+dalem swap"), plus, one minute later, SOL/USDC payments as
+their own item ("Tambahin juga bayar pake sol/usdc"). The
+desktop source (orien-src, pulled to main bb8c1fb — wallet
+1.12.0; the 1.12.1 exchange list's mechanism was read from
+the live signed list itself, §43.2) is the spec throughout.
+No mining anywhere in this surface; the no-lock + PIN
+posture is untouched; per-payment biometrics are NOT
+implemented (owner's standing §33-era decision — the
+prompt itself is the approval, as with this app's sends).
+
+### 43.1 What was built
+
+1. **Exchange list inside Swap** (desktop 1.12.1). Under
+   the board, Swap now paints "Other exchanges" from
+   Orien's signed list: logo (48dp), name, about, one row
+   per pair with an Open button (48dp) to the trading
+   page. Cache-first like the board; a list that does not
+   verify is never shown.
+2. **Mini apps** (desktop 1.10.0–1.12.0). The Home menu's
+   APPS pill (whose destination was the Browser since §40)
+   now opens APPS: My Apps (large per-app icons in the
+   person's order, hold-and-drag rearrange, per-app
+   remove) + Discover (catalog with icons, developer,
+   Add/Update/Open). Apps run in APP_RUN under a 52dp
+   Orien bar. New Nav screens APPS (parent HOME) and
+   APP_RUN (parent APPS); the JVM check's Home-menu
+   destination pin moved BROWSER → APPS with them.
+3. **Network receipts** (desktop 1.12.0) — §43.2.
+4. **SOL/USDC payments.** (a) Mini-app prompts take SOL
+   and USDC from the wallet's own derived Solana account
+   (desktop 1.11.0), quoted with the network fee (and the
+   USDC-account rent when it applies) BEFORE the prompt,
+   the app's memo riding under Solana's Memo program.
+   (b) The general send flow already had SOL + USDC sends
+   with the fee (and rent) on the confirm screen (§30);
+   audited for this release and unchanged.
+
+### 43.2 The mechanisms, as the desktop defines them
+
+- **Exchange list.** GET orien.network/exchanges.json →
+  {list, signature, signer}; the proof is a signin proof
+  (borsh, URL-safe base64) whose nonce is
+  `orien-exchanges/1 <blake3-hex of the list string>` and
+  whose origin is the dashboard origin; the signer must
+  be Orien's be5b7cc8… and the list carries its own
+  `expires`. The bridge (jni-bridge/src/apps.rs) verifies
+  all of it; the logo's `logoHash` is the BLAKE3 of the
+  PNG (verified in the bridge via nativeBlake3Hex). A
+  host-side test verifies the LIVE list end to end.
+- **Catalog + packages.** GET /api/market/apps (and /<id>)
+  with User-Agent `orien-wallet/1.12.0` — the version this
+  build implements; the server gates minWallet on it.
+  A package lands only when blake3(zip) equals the
+  catalog hash AND Orien's approval proof verifies
+  (nonce `orien-app/1 <id> <version> <hash>`, signer
+  be5b7cc8…), then Kotlin unpacks under the desktop's
+  rules (relative slash paths only, no dot parts, ≤4000
+  files, ≤150MB) and the manifest's id must match.
+- **Sign-in proofs.** The desktop's sitesignin shape:
+  per-device random slot + leaf counter, the counter
+  persisted BEFORE signing (signin-count.json in the
+  wallet dir), proof good for 300s. One bridge entry
+  (nativeSignInProof) serves an app's signIn, a pay's
+  sign-in part, and a receipt — exactly the desktop's
+  one signer under three nonces.
+- **Receipts.** After an ORN app payment is final with a
+  known seq, the wallet signs nonce
+  `orien-pay/1 <seq> <order>` for the app's origin and
+  POSTs {proof, to, amount (smallest units), memo} to
+  /api/market/apps/<id>/payments — 3 tries, 2s apart, a
+  4xx stops. The pay answer gains `order` and
+  `receipt: true/false`. Bridge v3, as the desktop's.
+- **The bridge script** is the desktop's (MiniApps.kt
+  carries it with its two format placeholders as tokens):
+  window.orien frozen, version 3, the same client-side
+  checks, the same refusal texts ("The person said no.").
+  Asks are permission-gated as the desktop gates them.
+- **Sync.** My Apps order + add/remove lines sync through
+  the Market session exactly as the desktop's sync_apps
+  (PUT /api/market/me/apps, strictly-newer order wins);
+  per-app data syncs via /me/apps/<id>/data with the
+  desktop's localStorage mirror script; leaderboards post
+  and read via /me/apps/<id>/scores and
+  /apps/<id>/scores, answers shown with the desktop's
+  shown_board (pictures made whole, handle kept back).
+
+### 43.3 Android differences, stated plainly
+
+- App pages are served to the WebView under
+  https://<id>.apps.orien.network/ (the origin the
+  sign-in proofs name) by shouldInterceptRequest, not
+  the desktop's private orienapp:// scheme; /__orien/ask
+  is carried by a JavascriptInterface because a POST body
+  cannot be read out of an interception — a small fetch
+  prelude routes the desktop's own fetches to it, so the
+  bridge object apps see is unchanged. The "ready"
+  reveal is a no-op (the app is visible from first
+  paint).
+- The folder permission is answered with an honest
+  refusal (this wallet can't open folders for apps) —
+  never a fake folder. Developer Mode is not carried.
+- The leaderboard account ask keeps the app open across
+  the sign-in screen (the WebView is kept, as the
+  Browser's is; signInReturnScreen = APP_RUN) and answers
+  when sign-in finishes.
+- Home's APPS pill changed destination (§43.1.2); the
+  Browser remains reachable from Home's own web door, as
+  before.
+
+### 43.4 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED — language tables stand at 642 keys × 16 (611 +
+  the 31 §43 keys), the navigation pins cover APPS and
+  APP_RUN, and a new miniAppsChecks() pins the id rules,
+  the minWallet gate against the 1.12.0 API level, the
+  manifest read, the policy, the unpack rules, the
+  order/lines round-trips and the bridge script's shape.
+- Rust bridge suite on the host: 22 passed, 0 failed,
+  1 ignored — including the live exchange list verified
+  end to end and the proof checks (wrong nonce, wrong
+  origin, wrong signer all refused).
+- Release APK built by build-release-apk-v098.sh:
+  6,693,523 bytes, SHA-256
+  156c7fe8c12662b1ce1f7ef7c0279433fb9e2719691122e4cd62ba186a28a5ac,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  versionCode 32 / versionName "0.9.8" (aapt badging).
+  Permissions unchanged: INTERNET + CAMERA. (Build note:
+  the first attempt failed on two BigInteger(int)
+  constructor calls in the new Solana pay path — Kotlin
+  has no such constructor; fixed with valueOf and rebuilt
+  clean.)
+- Secret scan (secret-scan-v098.py): 0 hits on the APK.
+  The staging walk reports 372 hits, every one of them
+  documented test material, identical in count and
+  composition to §42's — none in the new §43 files.
+- No device testing — the owner's phone is the real
+  test, as with every release. Mini apps especially:
+  first runs should use tiny amounts.

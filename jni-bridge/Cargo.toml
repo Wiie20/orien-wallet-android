@@ -40,6 +40,13 @@ bs58 = "0.5"
 sha2 = "0.10"
 getrandom = "0.2"
 base64ct = "1"
+# Mini apps + the signed exchange list (§43, v0.9.8): sign-in proof
+# encoding/verification works in borsh + base64 exactly as upstream
+# orien-crypto::signin defines it, and package/list hashes are
+# BLAKE3, the same crates (and versions) the orien workspace builds.
+borsh = "1"
+base64 = "0.22"
+blake3 = "1"
 
 [dev-dependencies]
 # Signature checks in the swap rehearsal live in swaps.rs tests,

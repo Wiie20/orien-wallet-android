@@ -783,12 +783,12 @@ fn board_device(dir: &Path) -> Result<String, String> {
 
 /// A board call that failed: the session is gone, or the board said
 /// (or couldn't be asked) something.
-enum BoardFail {
+pub(crate) enum BoardFail {
     SignIn,
     Said(String),
 }
 
-fn board_err(fail: BoardFail) -> String {
+pub(crate) fn board_err(fail: BoardFail) -> String {
     match fail {
         BoardFail::SignIn => "signin: sign in to the swap board".into(),
         BoardFail::Said(text) => text,
@@ -807,7 +807,7 @@ fn capital(text: &str) -> String {
 
 /// Asks the board, sending the session cookie and keeping any
 /// renewed one (the desktop wallet's `call`, verbatim in behaviour).
-fn board_call(
+pub(crate) fn board_call(
     dir: &Path,
     method: &str,
     path: &str,

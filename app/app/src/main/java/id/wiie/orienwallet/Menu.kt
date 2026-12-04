@@ -57,13 +57,14 @@ package id.wiie.orienwallet
  * its destination screen ([HomeMenuItem.dest], a Nav.kt
  * Screen name) so the check can prove every pill lands on
  * a real screen: REFERRALS → the Referrals screen (§35),
- * APPS → the in-app Browser (the app's web surface, as
- * the desktop's Apps opens its web view). No mining
- * anywhere in this menu, and no item is a dead button.
+ * APPS → the mini-apps screen (§43: My Apps + Discover,
+ * the desktop's Apps surface; before §43 it opened the
+ * in-app Browser). No mining anywhere in this menu, and
+ * no item is a dead button.
  */
 enum class HomeMenuItem(val labelKey: String, val glyph: String, val dest: String) {
     REFERRALS("ref_title", "✉", "REFERRALS"),
-    APPS("apps", "⊞", "BROWSER")
+    APPS("apps", "⊞", "APPS")
 }
 
 object HomeMenu {
