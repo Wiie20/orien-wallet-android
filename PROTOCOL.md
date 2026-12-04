@@ -4756,3 +4756,46 @@ prompt itself is the approval, as with this app's sends).
 - No device testing — the owner's phone is the real
   test, as with every release. Mini apps especially:
   first runs should use tiny amounts.
+
+## 44. v0.9.9 — "Other exchanges" moves to the top of Swap (owner, 5 Dec 04:02 WIB)
+
+The owner installed v0.9.8 and sent a screenshot of Swap:
+the §43 signed exchange list ("Other exchanges" —
+NoirTrade, ORN/USDT) painted at the very bottom, under
+every offer on the board. His order: "Pindahin other
+exchange ke paling atas" — move it to the very top.
+
+### 44.1 What changed
+
+One move in showSwap() (MainActivity.kt): the
+exchangesSlot block — slot creation, paintExchanges(),
+refreshExchanges() — now runs FIRST in the Swap column,
+before the intro line, "Your swaps", the four action
+buttons and the board slot; the old block under the
+board is gone. Nothing else changed: the same card,
+the same verified-list-only painting, the same
+cache-first behaviour (last verified list paints
+instantly, the fresh fetch replaces it only if it
+verifies), the same 48dp Open buttons. paintExchanges()
+itself is untouched — it paints into the slot wherever
+the slot sits.
+
+### 44.2 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED (unchanged from §43 — the harness pins logic,
+  not this screen's section order).
+- Release APK built by build-release-apk-v099.sh:
+  6,693,523 bytes, SHA-256
+  4f07b6488c4bb0600d40580aeaa10eaa59b44f09e768a369a71becdc8296df7d,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  versionCode 33 / versionName "0.9.9" (aapt badging).
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v099.py): 0 hits on the APK;
+  the staging walk's hits are the same documented test
+  material as §43's — none new.
+- No device testing — the owner's phone is the real
+  test, as with every release.

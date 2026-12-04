@@ -8174,6 +8174,19 @@ class MainActivity : Activity() {
 
     private fun showSwap() {
         show(Screen.SWAP, secure = false) { col ->
+            // §44 (v0.9.9, owner's reorder): Orien's signed
+            // exchange list (§43) sits at the VERY TOP of Swap,
+            // above the intro, "Your swaps", the action buttons
+            // and the board — the owner asked for "Other
+            // exchanges" first (5 Dec 04:02 WIB, from his
+            // screenshot of v0.9.8). Only its position changed:
+            // cache-first like the board, the last VERIFIED list
+            // paints instantly and the fresh fetch below
+            // replaces it only if it verifies too.
+            exchangesSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(exchangesSlot)
+            paintExchanges()
+            refreshExchanges()
             body(col, tr("swap_intro"), MUTED, 15f)
             swapStatusLine = TextView(this).apply {
                 textSize = 15f
@@ -8194,15 +8207,8 @@ class MainActivity : Activity() {
             button(col, tr("buy_code_btn")) { showSwapManualBuy() }
             swapBoardSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             col.addView(swapBoardSlot)
-            // §43 (v0.9.8): Orien's signed exchange list lives
-            // inside Swap, under the board (the desktop's 1.12.1
-            // "Choose an exchange"). Cache-first like the board:
-            // the last VERIFIED list paints instantly; the fresh
-            // fetch below replaces it only if it verifies too.
-            exchangesSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(exchangesSlot)
-            paintExchanges()
-            refreshExchanges()
+            // §44: the exchange list moved to the top of this
+            // screen (above) — it is no longer painted here.
             // Cache-first (§19): the board's last known offers and
             // history paint instantly from the smoothness cache; the
             // live reads below replace them when they land.
