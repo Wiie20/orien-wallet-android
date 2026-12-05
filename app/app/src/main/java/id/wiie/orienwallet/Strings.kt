@@ -82,6 +82,13 @@ package id.wiie.orienwallet
  * USD figure says) and err_usd_figures_buy — 611 keys per
  * table.
  *
+ * §45 (v0.9.10) adds fifteen keys for the Home rigs card —
+ * the title, the collapsed summary, the sign-in prompt, the
+ * empty and error states, the three status words, the
+ * offline relative times, the cores line and the
+ * rate/shares line — 657 keys per table. The figures inside
+ * them (tries, shares, core counts) are data, as always.
+ *
  * The tables contain UI text only — no wallet data, no
  * addresses, no secrets (the JVM check asserts no value even
  * looks like a 64-hex address).
@@ -799,7 +806,22 @@ object Strings {
         "ref_step_link" to "Link the wallet you'll use for mining.",
         "ref_step_rewards" to "Earn mining rewards in 10 hourly checkpoints with that wallet.",
         "ref_step_each" to "You and the friend who invited you each earn 7 ORN.",
-        "ref_code_bad" to "That doesn't look like a referral code (12 characters, A–F and 0–9)."
+        "ref_code_bad" to "That doesn't look like a referral code (12 characters, A–F and 0–9).",
+        "rigs_title" to "Your rigs",
+        "rigs_summary" to "{0}/s total · {1} of {2} mining",
+        "rigs_signin_body" to "Sign in to Orien Network to see the machines mining for this account.",
+        "rigs_signin_open" to "Tap to sign in",
+        "rigs_empty" to "No machines yet — machines paired with this account will appear here.",
+        "rigs_error" to "Couldn't load your machines. Tap to try again.",
+        "rigs_mining" to "Mining",
+        "rigs_not_mining" to "Not mining",
+        "rigs_offline" to "Offline",
+        "rigs_ago_now" to "just now",
+        "rigs_ago_min" to "{0} min ago",
+        "rigs_ago_hours" to "{0} h ago",
+        "rigs_ago_days" to "{0} d ago",
+        "rigs_cores" to "{0} cores",
+        "rigs_rate_line" to "{0}/s · {1} shares/hr"
     )
 
     // ------------------------------------------------------------ Bahasa Indonesia
@@ -1446,7 +1468,22 @@ object Strings {
         "ref_step_link" to "Tautkan wallet yang akan kamu pakai buat mining.",
         "ref_step_rewards" to "Dapatkan reward mining dalam 10 checkpoint per jam dengan wallet itu.",
         "ref_step_each" to "Kamu dan teman yang mengundangmu masing-masing dapat 7 ORN.",
-        "ref_code_bad" to "Itu tidak terlihat seperti kode referral (12 karakter, A–F dan 0–9)."
+        "ref_code_bad" to "Itu tidak terlihat seperti kode referral (12 karakter, A–F dan 0–9).",
+        "rigs_title" to "Rig kamu",
+        "rigs_summary" to "Total {0}/s · {1} dari {2} mining",
+        "rigs_signin_body" to "Masuk ke Orien Network buat lihat mesin yang mining buat akun ini.",
+        "rigs_signin_open" to "Ketuk buat masuk",
+        "rigs_empty" to "Belum ada mesin — mesin yang dipasangkan ke akun ini bakal muncul di sini.",
+        "rigs_error" to "Mesin kamu nggak bisa dimuat. Ketuk buat coba lagi.",
+        "rigs_mining" to "Mining",
+        "rigs_not_mining" to "Nggak mining",
+        "rigs_offline" to "Offline",
+        "rigs_ago_now" to "baru aja",
+        "rigs_ago_min" to "{0} mnt lalu",
+        "rigs_ago_hours" to "{0} jam lalu",
+        "rigs_ago_days" to "{0} hari lalu",
+        "rigs_cores" to "{0} core",
+        "rigs_rate_line" to "{0}/s · {1} shares/jam"
     )
 
     // ------------------------------------------------------------ Bahasa Melayu
@@ -2093,7 +2130,22 @@ object Strings {
         "ref_step_link" to "Pautkan wallet yang akan anda gunakan untuk melombong.",
         "ref_step_rewards" to "Peroleh ganjaran perlombongan dalam 10 pusat semakan sejam dengan wallet itu.",
         "ref_step_each" to "Anda dan rakan yang menjemput anda masing-masing memperoleh 7 ORN.",
-        "ref_code_bad" to "Itu tidak kelihatan seperti kod rujukan (12 aksara, A–F dan 0–9)."
+        "ref_code_bad" to "Itu tidak kelihatan seperti kod rujukan (12 aksara, A–F dan 0–9).",
+        "rigs_title" to "Rig anda",
+        "rigs_summary" to "Jumlah {0}/s · {1} daripada {2} melombong",
+        "rigs_signin_body" to "Log masuk ke Orien Network untuk melihat mesin yang melombong untuk akaun ini.",
+        "rigs_signin_open" to "Ketik untuk log masuk",
+        "rigs_empty" to "Tiada mesin lagi — mesin yang dipasangkan dengan akaun ini akan muncul di sini.",
+        "rigs_error" to "Mesin anda tidak dapat dimuatkan. Ketik untuk cuba lagi.",
+        "rigs_mining" to "Melombong",
+        "rigs_not_mining" to "Tidak melombong",
+        "rigs_offline" to "Luar talian",
+        "rigs_ago_now" to "baru sahaja",
+        "rigs_ago_min" to "{0} minit lalu",
+        "rigs_ago_hours" to "{0} jam lalu",
+        "rigs_ago_days" to "{0} hari lalu",
+        "rigs_cores" to "{0} teras",
+        "rigs_rate_line" to "{0}/s · {1} shares/jam"
     )
 
     // ------------------------------------------------------------ 简体中文
@@ -2740,7 +2792,22 @@ object Strings {
         "ref_step_link" to "链接你将用于挖矿的钱包。",
         "ref_step_rewards" to "用该钱包在 10 个每小时检查点中获得挖矿奖励。",
         "ref_step_each" to "你和邀请你的朋友各得 7 ORN。",
-        "ref_code_bad" to "这看起来不像推荐代码（12 个字符，A–F 和 0–9）。"
+        "ref_code_bad" to "这看起来不像推荐代码（12 个字符，A–F 和 0–9）。",
+        "rigs_title" to "你的矿机",
+        "rigs_summary" to "总计 {0}/s · {2} 台中 {1} 台在挖矿",
+        "rigs_signin_body" to "登录 Orien Network，查看为此帐户挖矿的机器。",
+        "rigs_signin_open" to "点按登录",
+        "rigs_empty" to "暂无机器 — 与此帐户配对的机器会显示在这里。",
+        "rigs_error" to "无法加载你的机器。点按重试。",
+        "rigs_mining" to "挖矿中",
+        "rigs_not_mining" to "未挖矿",
+        "rigs_offline" to "离线",
+        "rigs_ago_now" to "刚刚",
+        "rigs_ago_min" to "{0} 分钟前",
+        "rigs_ago_hours" to "{0} 小时前",
+        "rigs_ago_days" to "{0} 天前",
+        "rigs_cores" to "{0} 核",
+        "rigs_rate_line" to "{0}/s · {1} 份额/小时"
     )
 
     // ------------------------------------------------------------ Español
@@ -3387,7 +3454,22 @@ object Strings {
         "ref_step_link" to "Vincula la billetera que usarás para minar.",
         "ref_step_rewards" to "Gana recompensas de minería en 10 puntos de control por hora con esa billetera.",
         "ref_step_each" to "Tú y el amigo que te invitó ganáis 7 ORN cada uno.",
-        "ref_code_bad" to "Eso no parece un código de referido (12 caracteres, A–F y 0–9)."
+        "ref_code_bad" to "Eso no parece un código de referido (12 caracteres, A–F y 0–9).",
+        "rigs_title" to "Tus equipos",
+        "rigs_summary" to "{0}/s en total · {1} de {2} minando",
+        "rigs_signin_body" to "Inicia sesión en Orien Network para ver las máquinas que minan para esta cuenta.",
+        "rigs_signin_open" to "Toca para iniciar sesión",
+        "rigs_empty" to "Aún no hay máquinas: las máquinas vinculadas a esta cuenta aparecerán aquí.",
+        "rigs_error" to "No se pudieron cargar tus máquinas. Toca para intentarlo de nuevo.",
+        "rigs_mining" to "Minando",
+        "rigs_not_mining" to "Sin minar",
+        "rigs_offline" to "Sin conexión",
+        "rigs_ago_now" to "ahora mismo",
+        "rigs_ago_min" to "hace {0} min",
+        "rigs_ago_hours" to "hace {0} h",
+        "rigs_ago_days" to "hace {0} d",
+        "rigs_cores" to "{0} núcleos",
+        "rigs_rate_line" to "{0}/s · {1} shares/h"
     )
 
     // ------------------------------------------------------------ Português
@@ -4034,7 +4116,22 @@ object Strings {
         "ref_step_link" to "Vincule a carteira que você usará para minerar.",
         "ref_step_rewards" to "Ganhe recompensas de mineração em 10 checkpoints por hora com essa carteira.",
         "ref_step_each" to "Você e o amigo que te convidou ganham 7 ORN cada um.",
-        "ref_code_bad" to "Isso não parece um código de indicação (12 caracteres, A–F e 0–9)."
+        "ref_code_bad" to "Isso não parece um código de indicação (12 caracteres, A–F e 0–9).",
+        "rigs_title" to "Suas máquinas",
+        "rigs_summary" to "{0}/s no total · {1} de {2} minerando",
+        "rigs_signin_body" to "Entre na Orien Network para ver as máquinas minerando para esta conta.",
+        "rigs_signin_open" to "Toque para entrar",
+        "rigs_empty" to "Nenhuma máquina ainda — as máquinas pareadas com esta conta aparecerão aqui.",
+        "rigs_error" to "Não foi possível carregar suas máquinas. Toque para tentar de novo.",
+        "rigs_mining" to "Minerando",
+        "rigs_not_mining" to "Sem minerar",
+        "rigs_offline" to "Offline",
+        "rigs_ago_now" to "agora mesmo",
+        "rigs_ago_min" to "há {0} min",
+        "rigs_ago_hours" to "há {0} h",
+        "rigs_ago_days" to "há {0} d",
+        "rigs_cores" to "{0} núcleos",
+        "rigs_rate_line" to "{0}/s · {1} shares/h"
     )
 
     // ------------------------------------------------------------ हिन्दी
@@ -4681,7 +4778,22 @@ object Strings {
         "ref_step_link" to "वह वॉलेट लिंक करें जिसे आप माइनिंग के लिए इस्तेमाल करेंगे।",
         "ref_step_rewards" to "उस वॉलेट से 10 घंटे के चेकपॉइंट में माइनिंग पुरस्कार कमाएँ।",
         "ref_step_each" to "आपको और आपको बुलाने वाले दोस्त को 7-7 ORN मिलते हैं।",
-        "ref_code_bad" to "यह रेफ़रल कोड जैसा नहीं लगता (12 अक्षर, A–F और 0–9)।"
+        "ref_code_bad" to "यह रेफ़रल कोड जैसा नहीं लगता (12 अक्षर, A–F और 0–9)।",
+        "rigs_title" to "आपके रिग",
+        "rigs_summary" to "कुल {0}/s · {2} में से {1} माइनिंग कर रहे हैं",
+        "rigs_signin_body" to "इस खाते के लिए माइनिंग करने वाली मशीनें देखने के लिए Orien Network में साइन इन करें।",
+        "rigs_signin_open" to "साइन इन करने के लिए टैप करें",
+        "rigs_empty" to "अभी कोई मशीन नहीं — इस खाते से जुड़ी मशीनें यहाँ दिखेंगी।",
+        "rigs_error" to "आपकी मशीनें लोड नहीं हो सकीं। फिर से कोशिश करने के लिए टैप करें।",
+        "rigs_mining" to "माइनिंग",
+        "rigs_not_mining" to "माइनिंग नहीं",
+        "rigs_offline" to "ऑफ़लाइन",
+        "rigs_ago_now" to "अभी-अभी",
+        "rigs_ago_min" to "{0} मिनट पहले",
+        "rigs_ago_hours" to "{0} घंटे पहले",
+        "rigs_ago_days" to "{0} दिन पहले",
+        "rigs_cores" to "{0} कोर",
+        "rigs_rate_line" to "{0}/s · {1} shares/घंटा"
     )
 
     // ------------------------------------------------------------ Tiếng Việt
@@ -5328,7 +5440,22 @@ object Strings {
         "ref_step_link" to "Liên kết ví bạn sẽ dùng để đào.",
         "ref_step_rewards" to "Kiếm phần thưởng đào trong 10 điểm kiểm tra theo giờ bằng ví đó.",
         "ref_step_each" to "Bạn và người bạn đã mời bạn đều nhận 7 ORN.",
-        "ref_code_bad" to "Đó không giống mã giới thiệu (12 ký tự, A–F và 0–9)."
+        "ref_code_bad" to "Đó không giống mã giới thiệu (12 ký tự, A–F và 0–9).",
+        "rigs_title" to "Máy đào của bạn",
+        "rigs_summary" to "Tổng {0}/s · {1} trong {2} đang đào",
+        "rigs_signin_body" to "Đăng nhập Orien Network để xem các máy đang đào cho tài khoản này.",
+        "rigs_signin_open" to "Chạm để đăng nhập",
+        "rigs_empty" to "Chưa có máy nào — các máy được ghép nối với tài khoản này sẽ hiện ở đây.",
+        "rigs_error" to "Không tải được máy của bạn. Chạm để thử lại.",
+        "rigs_mining" to "Đang đào",
+        "rigs_not_mining" to "Không đào",
+        "rigs_offline" to "Ngoại tuyến",
+        "rigs_ago_now" to "vừa xong",
+        "rigs_ago_min" to "{0} phút trước",
+        "rigs_ago_hours" to "{0} giờ trước",
+        "rigs_ago_days" to "{0} ngày trước",
+        "rigs_cores" to "{0} lõi",
+        "rigs_rate_line" to "{0}/s · {1} shares/giờ"
     )
 
     // ------------------------------------------------------------ ไทย
@@ -5975,7 +6102,22 @@ object Strings {
         "ref_step_link" to "เชื่อมกระเป๋าที่คุณจะใช้ขุด",
         "ref_step_rewards" to "รับรางวัลการขุดใน 10 เช็คพอยต์รายชั่วโมงด้วยกระเป๋านั้น",
         "ref_step_each" to "คุณและเพื่อนที่เชิญคุณได้คนละ 7 ORN",
-        "ref_code_bad" to "นั่นดูไม่เหมือนรหัสแนะนำ (12 ตัวอักษร A–F และ 0–9)"
+        "ref_code_bad" to "นั่นดูไม่เหมือนรหัสแนะนำ (12 ตัวอักษร A–F และ 0–9)",
+        "rigs_title" to "เครื่องขุดของคุณ",
+        "rigs_summary" to "รวม {0}/s · กำลังขุด {1} จาก {2} เครื่อง",
+        "rigs_signin_body" to "เข้าสู่ระบบ Orien Network เพื่อดูเครื่องที่กำลังขุดให้บัญชีนี้",
+        "rigs_signin_open" to "แตะเพื่อเข้าสู่ระบบ",
+        "rigs_empty" to "ยังไม่มีเครื่อง — เครื่องที่จับคู่กับบัญชีนี้จะปรากฏที่นี่",
+        "rigs_error" to "โหลดเครื่องของคุณไม่ได้ แตะเพื่อลองอีกครั้ง",
+        "rigs_mining" to "กำลังขุด",
+        "rigs_not_mining" to "ไม่ได้ขุด",
+        "rigs_offline" to "ออฟไลน์",
+        "rigs_ago_now" to "เมื่อสักครู่",
+        "rigs_ago_min" to "{0} นาทีที่แล้ว",
+        "rigs_ago_hours" to "{0} ชั่วโมงที่แล้ว",
+        "rigs_ago_days" to "{0} วันที่แล้ว",
+        "rigs_cores" to "{0} คอร์",
+        "rigs_rate_line" to "{0}/s · {1} shares/ชม."
     )
 
     // ------------------------------------------------------------ Русский
@@ -6622,7 +6764,22 @@ object Strings {
         "ref_step_link" to "Привяжите кошелёк, которым будете майнить.",
         "ref_step_rewards" to "Получайте награды за майнинг на 10 почасовых контрольных точках этим кошельком.",
         "ref_step_each" to "Вы и пригласивший вас друг получаете по 7 ORN.",
-        "ref_code_bad" to "Это не похоже на реферальный код (12 символов, A–F и 0–9)."
+        "ref_code_bad" to "Это не похоже на реферальный код (12 символов, A–F и 0–9).",
+        "rigs_title" to "Ваши риги",
+        "rigs_summary" to "Всего {0}/s · майнят {1} из {2}",
+        "rigs_signin_body" to "Войдите в Orien Network, чтобы увидеть машины, которые майнят на этот аккаунт.",
+        "rigs_signin_open" to "Нажмите, чтобы войти",
+        "rigs_empty" to "Машин пока нет — машины, привязанные к этому аккаунту, появятся здесь.",
+        "rigs_error" to "Не удалось загрузить ваши машины. Нажмите, чтобы попробовать ещё раз.",
+        "rigs_mining" to "Майнинг",
+        "rigs_not_mining" to "Не майнит",
+        "rigs_offline" to "Не в сети",
+        "rigs_ago_now" to "только что",
+        "rigs_ago_min" to "{0} мин назад",
+        "rigs_ago_hours" to "{0} ч назад",
+        "rigs_ago_days" to "{0} дн. назад",
+        "rigs_cores" to "Ядер: {0}",
+        "rigs_rate_line" to "{0}/s · {1} шар/час"
     )
 
     // ------------------------------------------------------------ 日本語
@@ -7269,7 +7426,22 @@ object Strings {
         "ref_step_link" to "マイニングに使うウォレットを連携してください。",
         "ref_step_rewards" to "そのウォレットで10回の毎時チェックポイントでマイニング報酬を得てください。",
         "ref_step_each" to "あなたと招待してくれた友達がそれぞれ 7 ORN を獲得します。",
-        "ref_code_bad" to "紹介コードらしくありません（12文字、A–F と 0–9）。"
+        "ref_code_bad" to "紹介コードらしくありません（12文字、A–F と 0–9）。",
+        "rigs_title" to "あなたのリグ",
+        "rigs_summary" to "合計 {0}/s · {2} 台中 {1} 台がマイニング中",
+        "rigs_signin_body" to "Orien Network にサインインすると、このアカウント向けにマイニングしているマシンが見られます。",
+        "rigs_signin_open" to "タップしてサインイン",
+        "rigs_empty" to "マシンはまだありません — このアカウントとペアリングしたマシンがここに表示されます。",
+        "rigs_error" to "マシンを読み込めませんでした。タップしてもう一度お試しください。",
+        "rigs_mining" to "マイニング中",
+        "rigs_not_mining" to "マイニングしていません",
+        "rigs_offline" to "オフライン",
+        "rigs_ago_now" to "たった今",
+        "rigs_ago_min" to "{0} 分前",
+        "rigs_ago_hours" to "{0} 時間前",
+        "rigs_ago_days" to "{0} 日前",
+        "rigs_cores" to "{0} コア",
+        "rigs_rate_line" to "{0}/s · {1} shares/時"
     )
 
     // ------------------------------------------------------------ 한국어
@@ -7916,7 +8088,22 @@ object Strings {
         "ref_step_link" to "채굴에 사용할 지갑을 연결하세요.",
         "ref_step_rewards" to "그 지갑으로 시간별 체크포인트 10회에서 채굴 보상을 받으세요.",
         "ref_step_each" to "당신과 초대한 친구가 각자 7 ORN을 받습니다.",
-        "ref_code_bad" to "추천 코드처럼 보이지 않습니다 (12자, A–F와 0–9)."
+        "ref_code_bad" to "추천 코드처럼 보이지 않습니다 (12자, A–F와 0–9).",
+        "rigs_title" to "내 리그",
+        "rigs_summary" to "총 {0}/s · {2}대 중 {1}대 채굴 중",
+        "rigs_signin_body" to "Orien Network에 로그인하면 이 계정으로 채굴 중인 기기를 볼 수 있습니다.",
+        "rigs_signin_open" to "탭하여 로그인",
+        "rigs_empty" to "아직 기기가 없습니다 — 이 계정과 페어링된 기기가 여기에 표시됩니다.",
+        "rigs_error" to "기기를 불러오지 못했습니다. 탭하여 다시 시도하세요.",
+        "rigs_mining" to "채굴 중",
+        "rigs_not_mining" to "채굴 안 함",
+        "rigs_offline" to "오프라인",
+        "rigs_ago_now" to "방금",
+        "rigs_ago_min" to "{0}분 전",
+        "rigs_ago_hours" to "{0}시간 전",
+        "rigs_ago_days" to "{0}일 전",
+        "rigs_cores" to "코어 {0}개",
+        "rigs_rate_line" to "{0}/s · 시간당 {1} shares"
     )
 
     // ------------------------------------------------------------ Türkçe
@@ -8563,7 +8750,22 @@ object Strings {
         "ref_step_link" to "Madencilik için kullanacağınız cüzdanı bağlayın.",
         "ref_step_rewards" to "O cüzdanla 10 saatlik kontrol noktasında madencilik ödülleri kazanın.",
         "ref_step_each" to "Siz ve sizi davet eden arkadaşınız 7'şer ORN kazanırsınız.",
-        "ref_code_bad" to "Bu bir tavsiye koduna benzemiyor (12 karakter, A–F ve 0–9)."
+        "ref_code_bad" to "Bu bir tavsiye koduna benzemiyor (12 karakter, A–F ve 0–9).",
+        "rigs_title" to "Rigleriniz",
+        "rigs_summary" to "Toplam {0}/s · {2} cihazdan {1} tanesi kazıyor",
+        "rigs_signin_body" to "Bu hesap için kazım yapan makineleri görmek için Orien Network'e giriş yapın.",
+        "rigs_signin_open" to "Giriş yapmak için dokunun",
+        "rigs_empty" to "Henüz makine yok — bu hesapla eşleştirilen makineler burada görünür.",
+        "rigs_error" to "Makineleriniz yüklenemedi. Tekrar denemek için dokunun.",
+        "rigs_mining" to "Kazıyor",
+        "rigs_not_mining" to "Kazmıyor",
+        "rigs_offline" to "Çevrimdışı",
+        "rigs_ago_now" to "az önce",
+        "rigs_ago_min" to "{0} dk önce",
+        "rigs_ago_hours" to "{0} sa önce",
+        "rigs_ago_days" to "{0} g önce",
+        "rigs_cores" to "{0} çekirdek",
+        "rigs_rate_line" to "{0}/s · {1} shares/sa"
     )
 
     // ------------------------------------------------------------ العربية
@@ -9210,7 +9412,22 @@ object Strings {
         "ref_step_link" to "اربط المحفظة التي ستستخدمها للتعدين.",
         "ref_step_rewards" to "اكسب مكافآت التعدين في 10 نقاط تفتيش كل ساعة بتلك المحفظة.",
         "ref_step_each" to "تحصل أنت والصديق الذي دعاك على 7 ORN لكل منكما.",
-        "ref_code_bad" to "هذا لا يبدو رمز إحالة (12 حرفًا، A–F و0–9)."
+        "ref_code_bad" to "هذا لا يبدو رمز إحالة (12 حرفًا، A–F و0–9).",
+        "rigs_title" to "أجهزتك",
+        "rigs_summary" to "المجموع {0}/s · {1} من {2} تُعدّن",
+        "rigs_signin_body" to "سجّل الدخول إلى Orien Network لرؤية الأجهزة التي تُعدّن لهذا الحساب.",
+        "rigs_signin_open" to "انقر لتسجيل الدخول",
+        "rigs_empty" to "لا أجهزة بعد — ستظهر هنا الأجهزة المقترنة بهذا الحساب.",
+        "rigs_error" to "تعذّر تحميل أجهزتك. انقر للمحاولة مرة أخرى.",
+        "rigs_mining" to "يُعدّن",
+        "rigs_not_mining" to "لا يُعدّن",
+        "rigs_offline" to "غير متصل",
+        "rigs_ago_now" to "الآن",
+        "rigs_ago_min" to "قبل {0} دقيقة",
+        "rigs_ago_hours" to "قبل {0} ساعة",
+        "rigs_ago_days" to "قبل {0} يوم",
+        "rigs_cores" to "{0} نواة",
+        "rigs_rate_line" to "{0}/s · {1} shares/ساعة"
     )
 
     // ------------------------------------------------------------ Français
@@ -9857,7 +10074,22 @@ object Strings {
         "ref_step_link" to "Liez le portefeuille que vous utiliserez pour miner.",
         "ref_step_rewards" to "Gagnez des récompenses de minage sur 10 points de contrôle horaires avec ce portefeuille.",
         "ref_step_each" to "Vous et l'ami qui vous a invité gagnez 7 ORN chacun.",
-        "ref_code_bad" to "Cela ne ressemble pas à un code de parrainage (12 caractères, A–F et 0–9)."
+        "ref_code_bad" to "Cela ne ressemble pas à un code de parrainage (12 caractères, A–F et 0–9).",
+        "rigs_title" to "Vos rigs",
+        "rigs_summary" to "{0}/s au total · {1} sur {2} en minage",
+        "rigs_signin_body" to "Connectez-vous à Orien Network pour voir les machines qui minent pour ce compte.",
+        "rigs_signin_open" to "Touchez pour vous connecter",
+        "rigs_empty" to "Aucune machine pour l'instant — les machines associées à ce compte apparaîtront ici.",
+        "rigs_error" to "Impossible de charger vos machines. Touchez pour réessayer.",
+        "rigs_mining" to "Minage",
+        "rigs_not_mining" to "Pas de minage",
+        "rigs_offline" to "Hors ligne",
+        "rigs_ago_now" to "à l'instant",
+        "rigs_ago_min" to "il y a {0} min",
+        "rigs_ago_hours" to "il y a {0} h",
+        "rigs_ago_days" to "il y a {0} j",
+        "rigs_cores" to "{0} cœurs",
+        "rigs_rate_line" to "{0}/s · {1} shares/h"
     )
 
     // ------------------------------------------------------------ Deutsch
@@ -10504,7 +10736,22 @@ object Strings {
         "ref_step_link" to "Verknüpfen Sie die Wallet, die Sie zum Mining verwenden werden.",
         "ref_step_rewards" to "Verdienen Sie Mining-Belohnungen an 10 stündlichen Prüfpunkten mit dieser Wallet.",
         "ref_step_each" to "Sie und der Freund, der Sie eingeladen hat, verdienen je 7 ORN.",
-        "ref_code_bad" to "Das sieht nicht nach einem Empfehlungscode aus (12 Zeichen, A–F und 0–9)."
+        "ref_code_bad" to "Das sieht nicht nach einem Empfehlungscode aus (12 Zeichen, A–F und 0–9).",
+        "rigs_title" to "Deine Rigs",
+        "rigs_summary" to "{0}/s gesamt · {1} von {2} minen",
+        "rigs_signin_body" to "Melde dich bei Orien Network an, um die Maschinen zu sehen, die für dieses Konto minen.",
+        "rigs_signin_open" to "Tippen zum Anmelden",
+        "rigs_empty" to "Noch keine Maschinen — mit diesem Konto gekoppelte Maschinen erscheinen hier.",
+        "rigs_error" to "Deine Maschinen konnten nicht geladen werden. Tippe, um es erneut zu versuchen.",
+        "rigs_mining" to "Mining",
+        "rigs_not_mining" to "Kein Mining",
+        "rigs_offline" to "Offline",
+        "rigs_ago_now" to "gerade eben",
+        "rigs_ago_min" to "vor {0} Min.",
+        "rigs_ago_hours" to "vor {0} Std.",
+        "rigs_ago_days" to "vor {0} Tg.",
+        "rigs_cores" to "{0} Kerne",
+        "rigs_rate_line" to "{0}/s · {1} Shares/Std."
     )
 
     private val TABLES: Map<Lang, Map<String, String>> = mapOf(

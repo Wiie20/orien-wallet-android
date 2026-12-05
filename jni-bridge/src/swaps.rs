@@ -898,6 +898,30 @@ pub fn board_me(dir: &Path) -> Result<Value, String> {
     }
 }
 
+/// Your rigs (§45, v0.9.10): the signed-in account's mining
+/// machines, exactly as the board answers GET /rigs — the bridge
+/// passes the payload through untouched apart from the signed_in
+/// marker, and the UI derives every displayed figure from it.
+/// DISPLAY ONLY: this surface reads the list and nothing else —
+/// no pairing code is requested, no rig is renamed or removed,
+/// and this app never reports itself as a rig (the desktop's
+/// /rigs/code, PUT/DELETE /rigs/{id} and POST /rigs/app have no
+/// counterpart here, by the owner's standing order: no mining
+/// in the wallet).
+pub fn board_rigs(dir: &Path) -> Result<Value, String> {
+    if board_load(dir).cookie.is_none() {
+        return Ok(json!({ "signed_in": false }));
+    }
+    match board_call(dir, "GET", "/rigs", None) {
+        Ok(mut answer) => {
+            answer["signed_in"] = json!(true);
+            Ok(answer)
+        }
+        Err(BoardFail::SignIn) => Ok(json!({ "signed_in": false })),
+        Err(fail) => Err(board_err(fail)),
+    }
+}
+
 /// Asks the board to email a sign-in code.
 pub fn board_email_start(dir: &Path, email: &str) -> Result<(), String> {
     board_call(dir, "POST", "/email/start", Some(json!({ "email": email.trim() })))
@@ -1739,6 +1763,27 @@ pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeBoardMe(
             Err(e) => return err_json(&e),
         };
         match board_me(&dir) {
+            Ok(value) => ok_json(value),
+            Err(e) => err_json(&e),
+        }
+    })
+}
+
+/// Java_id_wiie_orienwallet_OrienBridge_nativeBoardRigs
+/// §45: the board's rigs payload with "signed_in" merged in —
+/// {"signed_in": false} alone when this device has no session.
+#[no_mangle]
+pub extern "C" fn Java_id_wiie_orienwallet_OrienBridge_nativeBoardRigs(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    jni_json(env, |env| {
+        let dir = match dir_arg(env, &dir) {
+            Ok(d) => d,
+            Err(e) => return err_json(&e),
+        };
+        match board_rigs(&dir) {
             Ok(value) => ok_json(value),
             Err(e) => err_json(&e),
         }

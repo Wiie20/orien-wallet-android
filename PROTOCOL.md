@@ -4799,3 +4799,133 @@ the slot sits.
   material as §43's — none new.
 - No device testing — the owner's phone is the real
   test, as with every release.
+
+## 45. v0.9.10 — Your rigs on Home, in the swap card's place (owner, 5 Dec 22:48–22:56 WIB)
+
+The owner sent a screenshot of the official wallet's Mine
+ORN page — his machines under "Your rigs", each with its
+state, cores, version and rate — and ordered the list into
+this wallet WITHOUT the mining: "Tambahin fitur ini di
+wallet, tapi fitur miningnya gausah. Tambahin juga total
+tried keseluruhan worker secara realtime" (add this
+feature, not the mining itself; add the total tries over
+all workers, in real time). Two follow-ups placed it:
+the rigs go where Home's "Swap ORN for SOL" offers card
+stands, and that card goes away ("Yg ini taro di swap orn
+for sol" / "Swap orn to sol ilangin aja"), and the new
+card gets its own icon and opens its contents inside
+itself ("Kartu rig bikin ikon sendiri. Kalo di klik baru
+muncul semua didalemnya").
+
+### 45.1 What was built
+
+1. **The swap offers card is gone from Home.**
+   paintHomeSwap and its slot are removed, with the two
+   repaint calls that fed it (the board-price poll and the
+   Home refresh's board fetch). The board itself is
+   untouched: the Swap and Market screens, the price
+   ladder and the offers line on Home's Market card all
+   read the same replies exactly as before — only the
+   Home preview card is gone.
+2. **The rigs card stands in its place.** Collapsed, it
+   shows its own drawn icon (RigIconDrawable: a pick over
+   a ground line, drawn in code in the accent, §26's
+   no-font-glyph reasoning), the title "Your rigs", the
+   TOTAL tries/second summed over every machine that is
+   online and mining, and the mining count ("2,036/s
+   total · 6 of 7 mining"). Tapping the card expands the
+   full machine list inside the card; tapping again
+   collapses it. Each machine mirrors the official
+   wallet's row: its name; its status (below); "N cores ·
+   orien <version> · <system>", each part only when the
+   board sent it; and "<rate>/s · <shares> shares/hr".
+   An offline machine shows no rate line — its last rate
+   is history, not a live figure, and the card never
+   presents it as one.
+3. **States are honest.** Before the first reply the
+   card is a loading line; a failed first load is an
+   error line whose tap retries (a later failure keeps
+   the last good list on screen instead); signed out, the
+   card is the sign-in prompt and its tap routes to the
+   Network sign-in (returning to the account screen, the
+   standing route); an account with no machines gets the
+   empty line. No figure is ever painted from anything
+   but the board's own reply.
+
+### 45.2 The endpoint and the boundary
+
+- **One read.** GET https://orien.network/api/market/rigs
+  through the existing board/Network session (the same
+  cookie store as every board call). The bridge's
+  board_rigs mirrors board_me exactly: no cookie →
+  {"signed_in": false} without a call; a 401 (the
+  board's own SignIn failure) → the same; on success the
+  payload passes through with "signed_in": true merged
+  in. The JNI entry is nativeBoardRigs beside
+  nativeBoardMe. The payload's rigs carry id, name, kind
+  ("app" | "rig"), address, mining, tries_per_second,
+  threads, epoch, shares, version, system, machine,
+  last_seen (unix seconds) and online, beside the
+  account's pairing code, the network's wanted shares an
+  hour and the online window — of which this build reads
+  only the rig fields it paints; the pairing code is
+  never read, never shown, never stored by the UI.
+- **Status logic** (the board's own): online false →
+  "Offline · <relative time> ago" from last_seen (just
+  now under a minute, then whole minutes, hours, days);
+  online and mining → "Mining"; online and not mining →
+  "Not mining". The rate is the whole number nearest
+  tries_per_second; the total sums that rate over the
+  rigs that are online AND mining; the shares shown are
+  the rig's own shares figure — its count for the
+  current epoch, the epoch the payload names.
+- **Live.** While Home is on screen the card re-reads
+  the endpoint every 10 seconds (rigsPoll, the price
+  poll's self-stopping shape, §23) and repaints through
+  the §25 signature — which includes the current minute,
+  so an offline machine's "ago" line ages even when the
+  reply stands still. Leaving Home stops the poll; a
+  wallet switch or a sign-out drops the reply, so one
+  account's machines can never paint under another
+  wallet (§21).
+- **Display only — the boundary.** There is no mining
+  anywhere in this surface, as there is none in the
+  wallet: no start/stop, no pairing-code display (the
+  desktop's POST /rigs/code has no counterpart here), no
+  rename or remove (no PUT/DELETE /rigs/{id}), and this
+  app never reports itself as a rig (no POST /rigs/app)
+  and never opens the desktop's /rigs/live stream — the
+  10 s poll is this build's live. The bridge's one new
+  function can only read the list.
+
+### 45.3 Verification (this build)
+
+- JVM harness (app/ui-check/run-check.sh): ALL CHECKS
+  PASSED — language tables stand at 657 keys × 16 (642 +
+  the 15 §45 keys, placeholders matched per key in every
+  table).
+- Rust bridge suite on the host: 22 passed, 0 failed,
+  1 ignored — unchanged from §43; the new board_rigs and
+  its JNI wrapper compile into both the host suite and
+  the Android build, and the packaged .so carries the
+  nativeBoardRigs symbol.
+- Release APK built by build-release-apk-v0910.sh:
+  6,711,451 bytes, SHA-256
+  928dad832d889f7721bc94fc9541640d4da9cf79d53a8b39a48bd37d5137f742,
+  signed with the standing release keystore — signer
+  certificate SHA-256
+  fa04599fe3bca4192d4684fbdee7d93e652d77f338bd7a6d7bd7d96da861d40b,
+  the same signer as every release since v0.3.0.
+  versionCode 34 / versionName "0.9.10" (aapt badging).
+  Permissions unchanged: INTERNET + CAMERA.
+- Secret scan (secret-scan-v0910.py): 0 hits on the
+  APK; the staging walk reports 372 hits, identical in
+  count and composition to §44's — every one of them
+  the documented test material in solana.rs,
+  PROTOCOL.md, verify-solana-derived.py and
+  UiLogicCheck.kt; none in the §45 files, and §45's own
+  prose added none to PROTOCOL.md's count.
+- No device testing — the owner's phone is the real
+  test, as with every release. First look: sign in to
+  Orien Network, and the card should name his machines
+  with the same rates the official wallet shows.

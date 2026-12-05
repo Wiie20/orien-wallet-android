@@ -142,6 +142,14 @@ object OrienBridge {
     /** {"signed_in": bool, "name"?, "email"?} for this device. */
     external fun nativeBoardMe(dir: String): String
 
+    /** Your rigs (§45, v0.9.10): the board's GET /rigs payload
+     * with "signed_in" merged in — {"signed_in": false} alone
+     * when this device has no session. Read-only: the bridge
+     * has no rig write of any kind (no pairing code, no
+     * rename/remove, no self-report) — mining never happens
+     * in this wallet. */
+    external fun nativeBoardRigs(dir: String): String
+
     /** Ask the board to email a sign-in code. */
     external fun nativeBoardEmailStart(dir: String, email: String): String
 

@@ -389,10 +389,40 @@ class MainActivity : Activity() {
     private var homeUsd: TextView? = null
     private var homeUpdated: TextView? = null
     private var homePendingSlot: LinearLayout? = null
-    /** The Home swap card's slot (§22): painted cache-first by
-     * paintHomeSwap from the board offers, refreshed by the Home
-     * refresh's parallel board fetch. */
-    private var homeSwapSlot: LinearLayout? = null
+    /** The Home rigs card's slot (§45, v0.9.10): it stands where
+     * the §22 swap card stood — the owner's order removed that
+     * card and put Your rigs in its place. Painted by
+     * paintHomeRigs from the last rigs reply, refreshed by the
+     * card's own 10 s poll while Home shows. */
+    private var homeRigsSlot: LinearLayout? = null
+
+    /** Your rigs state (§45): the board's last rigs reply for
+     * the wallet on screen (null until the first fetch lands),
+     * whether the last fetch FAILED (the card's error state —
+     * distinct from "no reply yet", its loading state), and
+     * whether the card stands expanded. The expansion is the
+     * owner's to toggle and survives repaints; the reply is
+     * dropped on a wallet switch, like every wallet-scoped
+     * board state. */
+    private var rigsReply: JSONObject? = null
+    private var rigsFailed = false
+    private var rigsExpanded = false
+
+    /** The rigs card's 10 s live poll (§45): while Home is on
+     * screen it re-reads GET /rigs through the board session
+     * and repaints the card; it stops itself the moment another
+     * screen shows, exactly like the price poll (§23). */
+    private var rigsPollRunning = false
+    private val rigsPoll = object : Runnable {
+        override fun run() {
+            if (screen != Screen.HOME) {
+                rigsPollRunning = false
+                return
+            }
+            fetchRigs()
+            swapHandler.postDelayed(this, 10_000)
+        }
+    }
 
     /** The Home Market section's slot (§23): built once per
      * showHome; its three lines are TEXT views the price poll
@@ -556,13 +586,13 @@ class MainActivity : Activity() {
      * the list is not rebuilt, so it cannot flicker or jump. */
     private var historyRenderedSig: String? = null
 
-    /** The signatures of what paintHomeSwap and paintPending
-     * last painted (§25): a refresh whose board or pending data
+    /** The signatures of what paintHomeRigs and paintPending
+     * last painted (§25): a refresh whose rigs or pending data
      * is unchanged ends quietly — neither slot is torn down and
      * rebuilt, so a poll or refresh tick costs no layout pass
      * over sections that did not move. Reset on every showHome
      * build, whose slots are fresh views. */
-    private var homeSwapSig: String? = null
+    private var homeRigsSig: String? = null
     private var homePendingSig: String? = null
     private var homeAssetBalance: TextView? = null
     private var homeAssetUsd: TextView? = null
@@ -967,6 +997,11 @@ class MainActivity : Activity() {
         boardSignedIn = false
         boardName = null
         boardNote = null
+        // §45: the rigs reply belongs to the signed-in account
+        // of the wallet it was read under — a switch starts the
+        // card from its loading state again.
+        rigsReply = null
+        rigsFailed = false
         swapDetailId = null
         takeOfferJson = null
         swapDetailPaintedKey = null
@@ -5389,16 +5424,27 @@ class MainActivity : Activity() {
             assets.addView(solRow)
             paintHomeSolFromCache()
 
-            // Swap card (§22): the board comes to Home — a
-            // cache-first preview of the open offers with their
-            // plain prices; the whole card opens the Swap tab.
-            // The recovery-phrase card that used to sit here is
-            // gone from Home by the owner's order: phrases live
-            // in Settings → Wallets now, one per wallet.
-            homeSwapSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            homeSwapSig = null // §25: fresh slot, nothing painted yet
-            col.addView(homeSwapSlot)
-            paintHomeSwap()
+            // Rigs card (§45, v0.9.10): Your rigs stands where
+            // the §22 swap card stood — the owner's order
+            // removed the offers preview ("Swap orn to sol
+            // ilangin aja") and put the rigs card in its place
+            // ("Yg ini taro di swap orn for sol"), with its own
+            // icon, the live total over all machines in the
+            // collapsed state, and the full machine list inside
+            // the card when tapped ("Kalo di klik baru muncul
+            // semua didalemnya"). Display only: nothing here
+            // mines, pairs, renames or removes — the card reads
+            // GET /rigs through the board session and paints
+            // what the board answered.
+            homeRigsSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            homeRigsSig = null // §25: fresh slot, nothing painted yet
+            col.addView(homeRigsSlot)
+            paintHomeRigs()
+            fetchRigs()
+            if (!rigsPollRunning) {
+                rigsPollRunning = true
+                swapHandler.postDelayed(rigsPoll, 10_000)
+            }
             flexSpacer(col)
 
             // Browser entry (§23): the in-app browser lost its
@@ -5764,7 +5810,7 @@ class MainActivity : Activity() {
      * thread on every paint that happened before a board fetch
      * had landed (the swap card, the price ladder and the
      * offer count all did). The cached reply's SOL/USD is
-     * adopted the same way paintHomeSwap always did it. */
+     * adopted the same way the swap card always did it. */
     private fun boardOffersCached(): JSONArray? {
         boardOffers?.let { return it }
         val raw = prefs().getString("boardOffers", null) ?: return null
@@ -6048,7 +6094,6 @@ class MainActivity : Activity() {
                 if (screen == Screen.HOME) {
                     paintFiat()
                     paintHomeMarketTexts()
-                    paintHomeSwap()
                 }
                 if (screen == Screen.MARKET) paintMarketTexts()
             }
@@ -6110,7 +6155,8 @@ class MainActivity : Activity() {
      * the same swap, times SOL's price in that currency. */
     private fun updatePriceFromBoard(offersRaw: String?, historyRaw: String?, repaint: Boolean = true) {
         // The offers reply also refreshes the in-memory board
-        // (§22: the Home swap card paints from it) and — a plain
+        // (§22: the Home swap card painted from it; §45 removed
+        // that card — the price ladder still reads it) and — a plain
         // bug fix — SOL/USD itself: before §22 boardSolUsd was
         // only ever set on the Swap tab, so a session that never
         // opened Swap had no SOL/USD rate for the per-ORN prices,
@@ -6166,112 +6212,257 @@ class MainActivity : Activity() {
         if (repaint && screen == Screen.HOME) paintFiat()
     }
 
-    /** The Home swap card (§22): a cache-first preview of the
-     * swap board — up to five open offers in plain terms (ORN,
-     * SOL, price per ORN in USD and the display currency), or a
-     * clear "no open offers" state — over a card that opens the
-     * full Swap tab on tap. (§28: the list grew from three
-     * offers to five on the owner's order.) Painted from the in-memory offers or
-     * the prefs cache the board loads keep; Home's render never
-     * waits on the board — the parallel board fetch in
-     * attemptHomeRefresh repaints it when it lands. */
-    private fun paintHomeSwap() {
-        val slot = homeSwapSlot ?: return
-        if (screen != Screen.HOME) return
-        val offers = boardOffersCached()
-        val open = mutableListOf<JSONObject>()
-        if (offers != null) {
-            for (i in 0 until offers!!.length()) {
-                val offer = offers!!.optJSONObject(i) ?: continue
-                if (offer.optString("state") == "open") open.add(offer)
+    /** One rigs read (§45): GET /rigs through the board session,
+     * bounded like every board read. The reply is wallet-scoped
+     * (the session belongs to the signed-in account), so a late
+     * reply after a wallet switch is dropped, exactly like
+     * loadBoard's (§21). A failed read keeps any earlier reply
+     * on screen — only a card that has never loaded shows the
+     * error state. */
+    private fun fetchRigs() {
+        val forDir = dir()
+        val forAddress = walletAddress
+        backgroundBounded({ parse(OrienBridge.nativeBoardRigs(forDir)) }) { reply ->
+            if (walletAddress != forAddress) return@backgroundBounded
+            if (reply != null && reply.optBoolean("ok")) {
+                rigsReply = reply
+                rigsFailed = false
+                boardSignedIn = reply.optBoolean("signed_in")
+            } else if (rigsReply == null) {
+                rigsFailed = true
             }
+            if (screen == Screen.HOME) paintHomeRigs()
         }
-        // §25 signature: everything the card's text is derived
-        // from — the open offers it lists (the first five, plus
-        // the total count) and the fiat inputs of their price
-        // lines. (§28: the signature covers five offers, the
-        // same five the card now renders, so a change in the
-        // 4th or 5th row repaints exactly like a change in the
-        // 1st.) An identical signature means the card on screen
-        // already says exactly this: leave the subtree standing
-        // instead of tearing it down and rebuilding it on every
-        // refresh settle and poll tick.
-        val currency = displayCurrency()
-        val sig = StringBuilder().append(open.size)
-        for (offer in open.take(5)) {
-            sig.append('|').append(offer.optString("side"))
-                .append(':').append(offer.optString("orn"))
-                .append(':').append(offer.optLong("lamports"))
+    }
+
+    /** A rig's status word (§45), the board's own logic: a rig
+     * the board no longer hears from is Offline, with how long
+     * ago it was last seen; an online rig is Mining or Not
+     * mining, as it reports itself. */
+    private fun rigStatusText(rig: JSONObject): String {
+        if (!rig.optBoolean("online")) {
+            return "${tr("rigs_offline")} · ${rigAgoText(rig.optLong("last_seen"))}"
         }
-        sig.append('|').append(boardSolUsd ?: "")
-            .append('|').append(currency.code)
-            .append('|').append(Currencies.rate(solRates(), currency.code) ?: "")
-        if (sig.toString() == homeSwapSig) return
-        homeSwapSig = sig.toString()
+        return if (rig.optBoolean("mining")) tr("rigs_mining") else tr("rigs_not_mining")
+    }
+
+    /** "Last seen" as a relative line (§45): just now under a
+     * minute, then whole minutes, hours, days. A last_seen in
+     * the future (clock skew) reads as just now, never a
+     * negative age. */
+    private fun rigAgoText(lastSeen: Long): String {
+        val age = System.currentTimeMillis() / 1000 - lastSeen
+        return when {
+            age < 60 -> tr("rigs_ago_now")
+            age < 3600 -> trf("rigs_ago_min", age / 60)
+            age < 86400 -> trf("rigs_ago_hours", age / 3600)
+            else -> trf("rigs_ago_days", age / 86400)
+        }
+    }
+
+    /** The Home rigs card (§45, v0.9.10): Your rigs, in the
+     * slot the §22 swap card used to occupy — the owner removed
+     * that card and put this one in its place, with its own
+     * drawn icon. Collapsed, the card shows the icon, the
+     * title, the TOTAL tries/second over every machine that is
+     * online and mining, and how many machines are mining;
+     * tapping it expands the full machine list INSIDE the card
+     * (the owner's shape: "Kalo di klik baru muncul semua
+     * didalemnya"), tapping again collapses it. Each machine
+     * mirrors the official wallet's row: name; status (Mining /
+     * Not mining / Offline · when it was last seen); cores ·
+     * orien version · system; tries/s · shares/hr for the
+     * current epoch. Signed out, the card is the sign-in
+     * prompt; before the first reply it is a loading line; a
+     * failed first load is an honest error that retries on
+     * tap. No figure is ever painted from anything but the
+     * board's own reply. DISPLAY ONLY: no mining controls, no
+     * pairing code, no rename/remove — nothing here can start,
+     * stop or change a machine. */
+    private fun paintHomeRigs() {
+        val slot = homeRigsSlot ?: return
+        if (screen != Screen.HOME) return
+        val reply = rigsReply
+        val signedIn = reply != null && reply.optBoolean("signed_in")
+        val rigs = if (signedIn) reply.optJSONArray("rigs") else null
+        // §25 signature: everything the card's text derives
+        // from — the reply itself, the failure flag, the
+        // expansion, and the current minute (an offline rig's
+        // "… ago" line must age even when the board's reply
+        // stands still). An identical signature leaves the
+        // subtree standing, so the 10 s poll costs no layout
+        // pass over a card that did not move.
+        val sig = StringBuilder()
+            .append(reply?.toString() ?: "none")
+            .append('|').append(rigsFailed)
+            .append('|').append(rigsExpanded)
+            .append('|').append(System.currentTimeMillis() / 60_000)
+            .toString()
+        if (sig == homeRigsSig) return
+        homeRigsSig = sig
         slot.removeAllViews()
         val c = card(slot)
-        c.setOnClickListener { showSwap() }
-        body(c, tr("swap_card_title"), PRIMARY, 17f)
-        if (open.isEmpty()) {
-            body(c, tr("swap_card_empty"), MUTED, 14.5f)
-        } else {
-            for (offer in open.take(5)) {
-                val sell = offer.optString("side") == "sell"
-                val orn = offer.optString("orn", "0")
-                val lamports = offer.optLong("lamports")
-                body(
-                    c,
-                    trf(
-                        "offer_line",
-                        if (sell) tr("sell_word") else tr("buy_word"),
-                        formatOrn(orn), formatSol(lamports.toString()),
-                        perOrnFiatText(lamports, orn)
-                    ),
-                    // §41 (v0.9.6): 13f, down from 14.5 — the
-                    // offer lines shrink so the whole preview
-                    // card stands shorter (see the spacing
-                    // loop below); the five-offer cut itself
-                    // is §28's and stays, by the owner's
-                    // correction of 2 Dec 2026 05:21 WIB.
-                    SECONDARY, 13f
-                )
+        // The header row: the card's own icon, the title over
+        // its state line, and the fold chevron — the Browser
+        // and Explorer entry rows' shape, with a drawn glyph
+        // instead of a font one (no font is trusted to carry a
+        // rig mark, §26's reasoning).
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val icon = View(this).apply { background = RigIconDrawable(ACCENT) }
+        header.addView(icon, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val names = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        names.addView(TextView(this).apply {
+            text = tr("rigs_title")
+            textSize = 17.5f
+            setTextColor(PRIMARY)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        })
+        val sub = TextView(this).apply {
+            textSize = 14f
+            setTextColor(MUTED)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        }
+        names.addView(sub)
+        header.addView(names, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        val chevron = TextView(this).apply {
+            textSize = 20f
+            setTextColor(MUTED)
+        }
+        header.addView(chevron)
+        c.addView(header)
+        when {
+            reply == null && !rigsFailed -> {
+                sub.text = tr("loading")
+                c.setOnClickListener(null)
             }
-            if (open.size > 5) {
-                body(c, trf("swap_card_more", open.size - 5), MUTED, 14f)
+            reply == null -> {
+                // The first load failed: an honest error, and
+                // the whole card is the retry.
+                sub.text = tr("rigs_error")
+                c.setOnClickListener {
+                    rigsFailed = false
+                    homeRigsSig = null
+                    paintHomeRigs()
+                    fetchRigs()
+                }
+            }
+            !signedIn -> {
+                sub.text = tr("rigs_signin_open")
+                sub.setTextColor(ACCENT)
+                body(c, tr("rigs_signin_body"), SECONDARY, 15f)
+                c.setOnClickListener {
+                    signInStep = 0
+                    signInReturnScreen = Screen.NETWORK_ACCOUNT
+                    showNetworkSignIn()
+                }
+            }
+            else -> {
+                val list = rigs ?: JSONArray()
+                var total = 0L
+                var mining = 0
+                for (i in 0 until list.length()) {
+                    val rig = list.optJSONObject(i) ?: continue
+                    if (rig.optBoolean("online") && rig.optBoolean("mining")) {
+                        total += Math.round(rig.optDouble("tries_per_second", 0.0))
+                        mining++
+                    }
+                }
+                sub.text = if (list.length() == 0) tr("rigs_empty")
+                else trf(
+                    "rigs_summary",
+                    Explorer.formatCount(total), mining, list.length()
+                )
+                sub.setTextColor(SECONDARY)
+                chevron.text = if (rigsExpanded) "▴" else "▾"
+                c.setOnClickListener {
+                    rigsExpanded = !rigsExpanded
+                    homeRigsSig = null
+                    paintHomeRigs()
+                }
+                if (rigsExpanded) {
+                    for (i in 0 until list.length()) {
+                        val rig = list.optJSONObject(i) ?: continue
+                        c.addView(View(this).apply {
+                            setBackgroundColor(CARD_STROKE)
+                        }, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+                        ).apply { topMargin = dp(8); bottomMargin = dp(8) })
+                        paintRigRow(c, rig)
+                    }
+                }
             }
         }
-        body(c, tr("swap_card_open"), ACCENT, 14f)
-        // §37 (v0.9.2): the preview speaks in the reference's
-        // serif — the title bold, the offer lines and the
-        // closing lines italic. The texts themselves, the
-        // top-five cut and the "…and N more" line are §22's,
-        // unchanged; only the typeface follows the restyle.
-        // §38 (v0.9.3): the same loop tightens the lines'
-        // bottom padding (body() gives every line 12dp) —
-        // title 8dp, offer lines 7dp, the closing line 0 —
-        // so the preview card stands in the reference's
-        // tighter proportion. Home-only: this painter runs
-        // nowhere else.
-        // §41 (v0.9.6, owner's order 2 Dec 2026 05:19 WIB,
-        // corrected 05:21): the card shrinks further — the
-        // offer lines' text drops to 13f (above) and this
-        // loop's spacing tightens again, title 8→6dp and
-        // the middle lines 7→4dp — so the whole card stands
-        // ~25dp shorter and Home's Explorer row fits on
-        // screen without scrolling. The title, the five
-        // offers, the "…and N more" line and "Tap to open
-        // Swap" all stay; the Swap and Market screens'
-        // full lists are untouched.
-        for (i in 0 until c.childCount) {
-            val tv = c.getChildAt(i) as? TextView ?: continue
-            tv.typeface = Typeface.create(
-                Typeface.SERIF, if (i == 0) Typeface.BOLD else Typeface.ITALIC
-            )
-            tv.setPadding(0, 0, 0, dp(when {
-                i == 0 -> 6
-                i == c.childCount - 1 -> 0
-                else -> 4
-            }))
+    }
+
+    /** One machine inside the expanded rigs card (§45): name
+     * and status on the first line, then the machine's shape
+     * (cores · orien version · system — each part only when
+     * the board sent it), then its rate and this epoch's
+     * shares. An offline machine shows no rate line: its last
+     * rate is history, not a live figure, and the card never
+     * presents it as one. */
+    private fun paintRigRow(c: LinearLayout, rig: JSONObject) {
+        val online = rig.optBoolean("online")
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(TextView(this).apply {
+            text = rig.optString("name")
+            textSize = 16f
+            setTextColor(PRIMARY)
+            setTypeface(typeface, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(this).apply {
+            text = rigStatusText(rig)
+            textSize = 14f
+            setTextColor(when {
+                !online -> MUTED
+                rig.optBoolean("mining") -> ACCENT
+                else -> SECONDARY
+            })
+        })
+        c.addView(top)
+        val detail = mutableListOf<String>()
+        val threads = rig.optInt("threads", 0)
+        if (threads > 0) detail.add(trf("rigs_cores", threads))
+        if (!rig.isNull("version")) {
+            rig.optString("version").takeIf { it.isNotEmpty() }
+                ?.let { detail.add("orien $it") }
+        }
+        if (!rig.isNull("system")) {
+            rig.optString("system").takeIf { it.isNotEmpty() }
+                ?.let { detail.add(it) }
+        }
+        if (detail.isNotEmpty()) {
+            c.addView(TextView(this).apply {
+                text = detail.joinToString(" · ")
+                textSize = 14f
+                setTextColor(MUTED)
+                setPadding(0, dp(2), 0, dp(2))
+            })
+        }
+        if (online) {
+            val rate = Math.round(rig.optDouble("tries_per_second", 0.0))
+            c.addView(TextView(this).apply {
+                text = trf(
+                    "rigs_rate_line",
+                    Explorer.formatCount(rate),
+                    Explorer.formatCount(rig.optLong("shares", 0))
+                )
+                textSize = 14f
+                setTextColor(SECONDARY)
+                setPadding(0, 0, 0, dp(6))
+            })
         }
     }
 
@@ -6598,7 +6789,7 @@ class MainActivity : Activity() {
     /** One Home refresh attempt (§19, split in §22): balance +
      * pending from the validators on a tight 10 s budget, and —
      * in PARALLEL, on its own bounded fetch — the board's public
-     * reads for the USD price and the Home swap card. Before §22
+     * reads for the USD price. Before §22
      * all four reads ran one after another inside a single 20 s
      * fetch, so the balance paint waited on the board's HTTP too;
      * now the balance lands as soon as its own quorum answer is
@@ -6628,9 +6819,9 @@ class MainActivity : Activity() {
             onSettled()
         }
         // The board fetch: parallel and independent — it feeds
-        // only the price, the rates and the Home swap card, so it
-        // may land before or after the balance without blocking
-        // it. Its data is public and wallet-independent.
+        // only the price and the rates, so it may land before or
+        // after the balance without blocking it. Its data is
+        // public and wallet-independent.
         backgroundBounded({
             val out = JSONObject()
             try { out.put("offers", OrienBridge.nativeBoardOffers(forDir)) } catch (_: Throwable) {}
@@ -6651,7 +6842,6 @@ class MainActivity : Activity() {
             // (§22) — independently of the board, so a failed board
             // read never starves them.
             refreshSolRates()
-            if (screen == Screen.HOME) paintHomeSwap()
         }
         backgroundBounded({
             if (!isLoaded()) parse(OrienBridge.nativeLoadWallet(forDir))
@@ -8406,6 +8596,10 @@ class MainActivity : Activity() {
                 runSwapAction(btn, { parse(OrienBridge.nativeBoardSignOut(dir())) }) {
                     boardSignedIn = false
                     boardName = null
+                    // §45: the rigs reply was the signed-in
+                    // account's — it goes with the session.
+                    rigsReply = null
+                    rigsFailed = false
                     toast(tr("signed_out"))
                     paintSwap()
                 }
@@ -9514,6 +9708,9 @@ class MainActivity : Activity() {
                     boardSignedIn = false
                     networkMe = null
                     networkAccountId = -1
+                    // §45: the rigs reply goes with the session.
+                    rigsReply = null
+                    rigsFailed = false
                     showNetworkAccount()
                 } else {
                     toast(result.optString("error", tr("net_unreachable")))
@@ -9887,6 +10084,9 @@ class MainActivity : Activity() {
                         boardSignedIn = false
                         networkMe = null
                         networkAccountId = -1
+                        // §45: the rigs reply goes with the account.
+                        rigsReply = null
+                        rigsFailed = false
                         toast(tr("net_deleted"))
                         showHome()
                     } else {
@@ -11898,6 +12098,62 @@ private class CopyIconDrawable(
         canvas.drawRoundRect(
             cx - half, cy - half * 0.30f, cx + half * 0.30f, cy + half,
             radius, radius, paint
+        )
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * The rigs card's own icon (§45), drawn in code like the copy
+ * glyph (§26): a pick — the mining mark — struck diagonally
+ * over a ground line, in the theme's accent. No font glyph is
+ * trusted to exist for it, so the card renders identically on
+ * every device. The glyph occupies the middle ~64% of its
+ * bounds: the pick's arc runs from the upper left to the lower
+ * right, its handle crosses the arc's middle down to the lower
+ * left, and the ground line sits under both. Pure decoration:
+ * the card it marks can only LOOK at machines — it mines
+ * nothing, and the icon starts nothing either.
+ */
+private class RigIconDrawable(private val color: Int) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = android.graphics.Path()
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val size = minOf(b.width(), b.height()).toFloat()
+        if (size <= 0f) return
+        val cx = b.exactCenterX()
+        val cy = b.exactCenterY()
+        val u = size / 24f // the glyph is laid out on a 24 grid
+        paint.color = color
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        // The pick's arc: a shallow crescent from upper left,
+        // over the top, down to the lower right point.
+        paint.strokeWidth = u * 1.9f
+        path.reset()
+        path.moveTo(cx - 8.5f * u, cy - 5.5f * u)
+        path.quadTo(
+            cx + 1.5f * u, cy - 8.5f * u,
+            cx + 8.5f * u, cy + 4.5f * u
+        )
+        canvas.drawPath(path, paint)
+        // The handle: from the arc's middle down to the lower
+        // left, a touch thinner than the arc.
+        paint.strokeWidth = u * 1.6f
+        canvas.drawLine(
+            cx - 0.5f * u, cy - 3.5f * u,
+            cx - 6.5f * u, cy + 5.5f * u, paint
+        )
+        // The ground line both strike at.
+        paint.strokeWidth = u * 1.4f
+        canvas.drawLine(
+            cx - 8.5f * u, cy + 8f * u,
+            cx + 8.5f * u, cy + 8f * u, paint
         )
     }
 
