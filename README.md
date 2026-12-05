@@ -1,4 +1,4 @@
-# Orien Wallet for Android (Unofficial)
+# ORN for Android (Unofficial)
 
 > ## ⚠️ UNOFFICIAL
 > **This is an unofficial Orien wallet.** It is an unofficial, community-made project, built independently by a community member. It is **not** created, endorsed, sponsored, or approved by Gnosys Labs or the Orien project, and it is not distributed through any official Orien channel.

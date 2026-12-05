@@ -79,7 +79,7 @@ import android.webkit.WebResourceResponse
 import java.util.zip.ZipInputStream
 
 /**
- * Orien Wallet — a My PCoin-style wallet on the official
+ * ORN — a My PCoin-style wallet on the official
  * orien-net library via JNI. Send (upstream signing only), activity,
  * receive, recovery phrase card, SOL swaps (§18).
  *
@@ -3935,7 +3935,7 @@ class MainActivity : Activity() {
     private fun handleAppAsk(appId: String, body: String): String {
         val manifest = manifestOf(appId) ?: return askRefused("This app is not installed.")
         val question = try { JSONObject(body) } catch (_: Exception) {
-            return askRefused("Orien Wallet does not know that question.")
+            return askRefused("ORN does not know that question.")
         }
         return when {
             question.has("signIn") -> {
@@ -3947,7 +3947,7 @@ class MainActivity : Activity() {
             }
             question.has("pay") -> {
                 val pay = question.optJSONObject("pay")
-                    ?: return askRefused("Orien Wallet does not know that question.")
+                    ?: return askRefused("ORN does not know that question.")
                 if (!manifest.may("pay")) {
                     askRefused("This app does not have the \"pay\" permission.")
                 } else {
@@ -3956,7 +3956,7 @@ class MainActivity : Activity() {
             }
             question.has("score") -> {
                 val score = question.optJSONObject("score")
-                    ?: return askRefused("Orien Wallet does not know that question.")
+                    ?: return askRefused("ORN does not know that question.")
                 if (!manifest.may("leaderboard")) {
                     askRefused("This app does not have the \"leaderboard\" permission.")
                 } else {
@@ -3965,7 +3965,7 @@ class MainActivity : Activity() {
             }
             question.has("board") -> {
                 val board = question.optJSONObject("board")
-                    ?: return askRefused("Orien Wallet does not know that question.")
+                    ?: return askRefused("ORN does not know that question.")
                 if (!manifest.may("leaderboard")) {
                     askRefused("This app does not have the \"leaderboard\" permission.")
                 } else {
@@ -3983,7 +3983,7 @@ class MainActivity : Activity() {
             // this wallet does not carry (PROTOCOL §43): the
             // answer is an honest no, never a fake folder.
             question.has("folder") -> askRefused(tr("app_folder_unsupported"))
-            else -> askRefused("Orien Wallet does not know that question.")
+            else -> askRefused("ORN does not know that question.")
         }
     }
 
